@@ -230,21 +230,12 @@ async function appendEnvrcSecret(
     ? await fs.readFile(envrcPath, 'utf-8')
     : '';
   const separator = existing && !existing.endsWith('\n') ? '\n' : '';
-  // Single-quote passphrases containing shell metacharacters so direnv/bash
-  // does not expand them while FileUtils.readEnvrc still strips the outer quotes.
-  const hasShellMeta = /["$\\`]/.test(value);
-  let quote = '"';
-  if (hasShellMeta && !value.includes("'")) {
-    quote = "'";
-  } else if (hasShellMeta) {
-    CliUtils.warning(
-      `Passphrase for ${varName} contains both single quotes and shell metacharacters; check ${label(ctx, envrcPath)} if you use direnv.`
-    );
-  }
+  // Close the quoted literal only to insert an escaped apostrophe.
+  const literal = `'${value.replace(/'/g, "'\\''")}'`;
   await fs.writeFile(
     envrcPath,
-    `${existing}${separator}export ${varName}=${quote}${value}${quote}\n`,
-    'utf-8'
+    `${existing}${separator}export ${varName}=${literal}\n`,
+    { encoding: 'utf-8', mode: 0o600 }
   );
   CliUtils.success(`Saved ${chalk.cyan(varName)} to ${label(ctx, envrcPath)}`);
   await ensureGitignore(ctx);
@@ -631,6 +622,15 @@ function parseOptions(rawOptions: RawSecretOptions, name?: string) {
 // Commands
 // ---------------------------------------------------------------------------
 
+function requireEditableEntry(content: string, name: string): void {
+  if (!SecretUtils.canEdit(content, name)) {
+    throw new SecretError(
+      `Could not safely locate the full definition of ${name}. Fix the dotenv syntax before retrying.`,
+      ExitCode.FILE_ERROR
+    );
+  }
+}
+
 export async function executeSecretSet(
   name: string,
   rawOptions: RawSecretOptions
@@ -656,6 +656,7 @@ export async function executeSecretSet(
     side: options.syncFrom,
   });
 
+  requireEditableEntry(vault.content, name);
   const exists = SecretUtils.listKeys(vault.content).includes(name);
   if (exists && !options.force) {
     if (!InteractiveUtils.isInteractive()) {
@@ -715,6 +716,7 @@ export async function executeSecretRemove(
     side: options.syncFrom,
   });
 
+  requireEditableEntry(vault.content, name);
   if (!SecretUtils.listKeys(vault.content).includes(name)) {
     CliUtils.warning(
       `${name} is not set in ${ctx.stage} (${label(ctx, ctx.encryptedPath)}).`

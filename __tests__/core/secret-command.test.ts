@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import fs from 'fs-extra';
 import os from 'os';
 import path from 'path';
@@ -139,8 +139,8 @@ gpgDescribe('envx secret (with real gpg)', () => {
       );
     });
 
-    it('single-quotes a custom passphrase with shell metacharacters in .envrc', async () => {
-      const customPass = 'p@ss$word"1';
+    it('round-trips a custom passphrase through envx and the shell', async () => {
+      const customPass = 'p@ss\'"$word`literal`\\';
       jest
         .spyOn(InteractiveUtils, 'promptSecret')
         .mockResolvedValue(customPass);
@@ -149,8 +149,16 @@ gpgDescribe('envx secret (with real gpg)', () => {
 
       await executeSecretSet('A', { environment: 'staging', cwd: root });
 
-      const envrc = await fs.readFile(path.join(root, '.envrc'), 'utf-8');
-      expect(envrc).toContain(`export STAGING_SECRET='${customPass}'`);
+      const envrc = path.join(root, '.envrc');
+      expect(
+        execFileSync(
+          'sh',
+          ['-c', '. "$1" && printf %s "$STAGING_SECRET"', 'sh', envrc],
+          {
+            encoding: 'utf-8',
+          }
+        )
+      ).toBe(customPass);
       expect((await FileUtils.readEnvrcNearest(root)).STAGING_SECRET).toBe(
         customPass
       );
@@ -237,6 +245,33 @@ gpgDescribe('envx secret (with real gpg)', () => {
   });
 
   describe('remove', () => {
+    it('removes definitions using dotenv colon syntax', async () => {
+      await seed('A: old\nB=2\n');
+      await executeSecretRemove('A', {
+        environment: 'production',
+        cwd: root,
+        yes: true,
+      });
+      expect(decrypt()).toBe('B=2\n');
+    });
+
+    it('refuses edits that might swallow separate assignments', async () => {
+      const original = 'A="trailing\\"\nB=2\nC=x"\n';
+      await seed(original);
+      const options = { environment: 'production', cwd: root };
+      await expect(
+        executeSecretRemove('A', { ...options, yes: true })
+      ).rejects.toMatchObject({
+        exitCode: ExitCode.FILE_ERROR,
+      });
+      await expect(
+        executeSecretSet('A', { ...options, force: true })
+      ).rejects.toMatchObject({
+        exitCode: ExitCode.FILE_ERROR,
+      });
+      expect(decrypt()).toBe(original);
+    });
+
     it('removes after the name is typed back', async () => {
       await seed('A=1\nB=2\n');
       jest.spyOn(InteractiveUtils, 'confirmByTyping').mockResolvedValue(true);

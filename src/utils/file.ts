@@ -633,8 +633,13 @@ export class FileUtils {
           const [key, ...valueParts] = exportStatement.split('=');
           if (key && valueParts.length > 0) {
             let value = valueParts.join('=');
-            // Remove quotes if present
-            value = value.replace(/^["']|["']$/g, '');
+            // Decode the shell-safe literal written by `secret`. Keep the
+            // existing handling for other simple export statements.
+            if (/^'[^']*'(?:\\''[^']*')*$/.test(value)) {
+              value = value.slice(1, -1).replace(/'\\''/g, "'");
+            } else {
+              value = value.replace(/^["']|["']$/g, '');
+            }
             config[key.trim()] = value;
           }
         }

@@ -23,7 +23,10 @@ export interface EnvDiff {
 // to an optional comment + line end prevents a quoted value ending in `\` from
 // swallowing subsequent lines.
 const ENTRY_PATTERN =
-  /^[ \t]*(export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^#\r\n]*)[ \t]*(?:#[^\r\n]*)?(?=\r?$)/gm;
+  /^[ \t]*(export[ \t]+)?([\w.-]+)[ \t]*(?:=|:(?=[ \t]))[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^#\r\n]*)[ \t]*(?:#[^\r\n]*)?(?=\r?$)/gm;
+
+const AMBIGUOUS_ENTRY =
+  /\\['"`][ \t]*\r?\n(?:[\s\S]*\n)?[ \t]*(?:export[ \t]+)?[\w.-]+[ \t]*(?:=|:[ \t])/;
 
 const PROBE_NEIGHBORS: ReadonlyArray<[string, string]> = [
   ['__ENVX_NEXT__="ok"', 'ok'],
@@ -152,6 +155,19 @@ export class SecretUtils {
   /** Key names in file order, de-duplicated. Never returns values. */
   static listKeys(content: string): string[] {
     return Object.keys(dotenv.parse(content));
+  }
+
+  /** Refuse edits when an escaped quote could hide a separate assignment. */
+  static canEdit(content: string, key: string): boolean {
+    const entries = this.findEntries(content).filter(
+      entry => entry.key === key
+    );
+    if (entries.length === 0) {
+      return !this.listKeys(content).includes(key);
+    }
+    return entries.every(
+      entry => !AMBIGUOUS_ENTRY.test(content.slice(entry.start, entry.end))
+    );
   }
 
   /**
