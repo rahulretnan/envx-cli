@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+# [1.7.0](https://github.com/rahulretnan/envx-cli/compare/v1.6.0...v1.7.0) (2026-12-07)
+
+
+### Bug Fixes
+
+* **secret:** preserve ambiguous dotenv files and quote passphrases safely ([6fa94b7](https://github.com/rahulretnan/envx-cli/commit/6fa94b783c18920cb742a295c900b97e89b73348))
+* **secret:** prevent backslash entry corruption, defer disk writes, and tighten error handling ([d182d4c](https://github.com/rahulretnan/envx-cli/commit/d182d4cdb327d27167c7b0cf192703190a4cbe6f))
+* **secret:** prompt for the value once ([b5c190f](https://github.com/rahulretnan/envx-cli/commit/b5c190fc3c55a6a0568cafbac1f4377254feda20))
+
+
+### Features
+
+* **secret:** set/remove/list/sync variables inside .env.<stage>.gpg without plaintext ([fe7c7b5](https://github.com/rahulretnan/envx-cli/commit/fe7c7b52b58f57b035a68b5327ed9535894dc597))
+
 # [1.6.0](https://github.com/rahulretnan/envx-cli/compare/v1.5.0...v1.6.0) (2026-07-13)
 
 
