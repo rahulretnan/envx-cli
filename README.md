@@ -540,7 +540,7 @@ Set, remove, and list variables **inside** `.env.<stage>.gpg` without ever writi
 #### Usage
 
 ```bash
-# Set a variable (prompts twice for the value, masked)
+# Set a variable (prompts for the value, masked)
 envx secret set DATABASE_URL -e production
 
 # Pipe a value in (CI, multiline values such as PEM keys)

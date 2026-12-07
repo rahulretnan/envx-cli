@@ -17,7 +17,7 @@ at all. Source: `src/commands/secret.ts`, pure helpers in `src/utils/secret.ts`.
 ## Usage
 
 ```bash
-envx secret set DATABASE_URL -e production          # masked prompt, entered twice
+envx secret set DATABASE_URL -e production          # masked prompt
 cat key.pem | envx secret set KEY -e prod --stdin   # pipe a value (CI, multiline)
 envx secret set API_KEY -e staging --force          # overwrite without asking
 envx secret remove API_KEY -e staging               # type the name to confirm

@@ -470,7 +470,7 @@ export class InteractiveUtils {
   }
 
   /**
-   * Prompt twice for a secret value with masked input.
+   * Prompt for a secret value with masked input.
    */
   static async promptSecretValue(name: string): Promise<string> {
     const { value } = await inquirer.prompt([
@@ -481,17 +481,6 @@ export class InteractiveUtils {
         mask: '*',
         validate: (input: string) =>
           input.length > 0 ? true : 'Value cannot be empty',
-      },
-    ]);
-
-    await inquirer.prompt([
-      {
-        type: 'password',
-        name: 'confirmValue',
-        message: 'Confirm value:',
-        mask: '*',
-        validate: (input: string) =>
-          input === value ? true : 'Values do not match',
       },
     ]);
 
