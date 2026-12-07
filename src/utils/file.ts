@@ -245,6 +245,73 @@ export class FileUtils {
   }
 
   /**
+   * Resolve the directory that owns a stage's env file: walk upward from
+   * `cwd` to the project root and return the first directory holding
+   * `.env.<stage>.gpg` or `.env.<stage>`. A package-local file in a
+   * monorepo therefore wins over the root one.
+   *
+   * When no directory has the file, `dir` falls back to the project root
+   * (or `cwd` when there is no root) — the place a new file should go.
+   */
+  static async resolveStageDirUpward(
+    stage: string,
+    cwd: string
+  ): Promise<{
+    dir: string;
+    encryptedPath: string;
+    plainPath: string;
+    encryptedExists: boolean;
+    plainExists: boolean;
+  }> {
+    const start = path.resolve(cwd);
+    const root = await this.findProjectRoot(start);
+    const describe = async (dir: string) => {
+      const encryptedPath = path.join(dir, `.env.${stage}.gpg`);
+      const plainPath = path.join(dir, `.env.${stage}`);
+      return {
+        dir,
+        encryptedPath,
+        plainPath,
+        encryptedExists: await this.fileExists(encryptedPath),
+        plainExists: await this.fileExists(plainPath),
+      };
+    };
+
+    let current = start;
+    for (;;) {
+      const found = await describe(current);
+      if (found.encryptedExists || found.plainExists) {
+        return found;
+      }
+      const parent = path.dirname(current);
+      if (root === null || current === root || parent === current) {
+        break;
+      }
+      current = parent;
+    }
+
+    return describe(root ?? start);
+  }
+
+  /**
+   * Like resolveStageFile, but walks upward to the project root (see
+   * resolveStageDirUpward). Prefers the encrypted variant.
+   */
+  static async resolveStageFileUpward(
+    stage: string,
+    cwd: string
+  ): Promise<{ path: string; encrypted: boolean } | null> {
+    const found = await this.resolveStageDirUpward(stage, cwd);
+    if (found.encryptedExists) {
+      return { path: found.encryptedPath, encrypted: true };
+    }
+    if (found.plainExists) {
+      return { path: found.plainPath, encrypted: false };
+    }
+    return null;
+  }
+
+  /**
    * Check if file exists
    */
   static async fileExists(filePath: string): Promise<boolean> {
@@ -566,8 +633,13 @@ export class FileUtils {
           const [key, ...valueParts] = exportStatement.split('=');
           if (key && valueParts.length > 0) {
             let value = valueParts.join('=');
-            // Remove quotes if present
-            value = value.replace(/^["']|["']$/g, '');
+            // Decode the shell-safe literal written by `secret`. Keep the
+            // existing handling for other simple export statements.
+            if (/^'[^']*'(?:\\''[^']*')*$/.test(value)) {
+              value = value.slice(1, -1).replace(/'\\''/g, "'");
+            } else {
+              value = value.replace(/^["']|["']$/g, '');
+            }
             config[key.trim()] = value;
           }
         }

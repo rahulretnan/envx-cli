@@ -29,6 +29,7 @@ in `src/index.ts`) and exports `createXxxCommand()` + `executeXxx()`.
 | `run`                                 | `commands/run.ts`         | Decrypt in memory, run a sub-process with vars injected    | [feature-run](./features/feature-run.md)                           |
 | `config`                              | `commands/config.ts`      | Manage `.envxrc` (show / ignore / exclude / reset)         | [feature-config](./features/feature-config.md)                     |
 | `files`                               | `commands/files.ts`       | Register + GPG-encrypt/decrypt arbitrary secret files      | [feature-files](./features/feature-files.md)                       |
+| `secret`                              | `commands/secret.ts`      | Set/remove/list vars inside `.env.<stage>.gpg` in memory   | [feature-secret](./features/feature-secret.md)                     |
 | `skill`                               | `commands/skill.ts`       | Install/remove the bundled AI-agent `SKILL.md`             | — (see [`envx skill`](#envx-skill) below)                          |
 | `init` `list`/`ls` `status` `version` | `index.ts` (inline)       | First-run setup, listing, status, version info             | [feature-project-commands](./features/feature-project-commands.md) |
 
@@ -121,7 +122,8 @@ involvement — this command only copies a static template file.
 - **Config resolution order:** passphrase → flag > `.envrc` > prompt; cwd → flag >
   `process.cwd()`; ignore/exclude → explicit arg > `.envxrc` > `FileUtils` defaults.
 - **Monorepo:** `.envrc`/`.envxrc` resolved by upward walk; stage files are
-  cwd-local. See [architecture-overview.md](../architecture-overview.md) §6.
+  cwd-local for `encrypt`/`decrypt`/`copy`, but `run -e` and `secret` use the
+  nearest stage file from cwd up to the project root. See [architecture-overview.md](../architecture-overview.md) §6.
 
 ## Test plan summary
 
@@ -138,3 +140,4 @@ See [test-plan.md](../test-plan.md).
 | 1.0     | 2026-07-12 | Initial reverse-engineered draft                                   |
 | 1.1     | 2026-07-12 | Add `files` command row + `--all` ride-along note for `envx files` |
 | 1.2     | 2026-07-13 | Add `skill` command row + `envx skill` section                     |
+| 1.3     | 2026-12-07 | Add `secret` command row; note upward stage resolution for `run`   |

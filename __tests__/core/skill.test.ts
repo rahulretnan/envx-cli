@@ -26,6 +26,15 @@ describe('skill template', () => {
     expect(content).toContain('.envrc');
     expect(content).toContain('NEVER');
   });
+
+  it('tells agents how to add variables without seeing secret values', async () => {
+    const content = await fs.readFile(TEMPLATE_PATH, 'utf-8');
+    expect(content).toContain('envx secret list');
+    expect(content).toMatch(/Do NOT ask the user to paste/);
+    expect(content).toMatch(/openssl rand -hex 32 \| envx secret set/);
+    expect(content).toContain('--dry-run');
+    expect(content).toMatch(/Never run `envx run -- env`/);
+  });
 });
 
 describe('envx skill add', () => {

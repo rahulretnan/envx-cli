@@ -5,6 +5,7 @@ export const TIPS: string[] = [
   'encrypt --all encrypts every stage in one go',
   'decrypt --all after cloning restores every stage and registered file',
   'run -e prod -- <cmd> injects secrets with no plaintext on disk',
+  'secret set <NAME> -e <stage> edits the encrypted file directly, no .env needed',
   'files add <path> encrypts certs and keystores alongside your envs',
   '--dry-run previews encrypt/decrypt without writing anything',
   'config show prints the resolved .envxrc for this project',

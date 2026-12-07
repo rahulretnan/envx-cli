@@ -429,6 +429,111 @@ export class InteractiveUtils {
   }
 
   /**
+   * Whether prompts can be shown. Commands that would otherwise block on
+   * input must fail with a flag hint instead when this is false.
+   */
+  static isInteractive(): boolean {
+    return Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  }
+
+  /**
+   * Pick a stage from `environments`, or type a new one when `allowNew`.
+   */
+  static async selectOrCreateEnvironment(
+    environments: string[],
+    message: string,
+    allowNew: boolean
+  ): Promise<string> {
+    if (environments.length === 0) {
+      if (!allowNew) {
+        throw new Error('No environments found');
+      }
+      return this.promptEnvironmentName('Enter environment name:');
+    }
+
+    const NEW = '\0new';
+    const choices: Array<{ name: string; value: string }> = environments.map(
+      env => ({ name: env, value: env })
+    );
+    if (allowNew) {
+      choices.push({ name: chalk.gray('Another environment…'), value: NEW });
+    }
+
+    const { environment } = await inquirer.prompt([
+      { type: 'list', name: 'environment', message, choices },
+    ]);
+
+    if (environment === NEW) {
+      return this.promptEnvironmentName('Enter environment name:');
+    }
+    return environment;
+  }
+
+  /**
+   * Prompt for a secret value with masked input.
+   */
+  static async promptSecretValue(name: string): Promise<string> {
+    const { value } = await inquirer.prompt([
+      {
+        type: 'password',
+        name: 'value',
+        message: `Value for ${chalk.cyan(name)}:`,
+        mask: '*',
+        validate: (input: string) =>
+          input.length > 0 ? true : 'Value cannot be empty',
+      },
+    ]);
+
+    return value;
+  }
+
+  /**
+   * Require the user to type `expected` exactly before a destructive step.
+   */
+  static async confirmByTyping(
+    expected: string,
+    message: string
+  ): Promise<boolean> {
+    const { typed } = await inquirer.prompt([
+      {
+        type: 'input',
+        name: 'typed',
+        message: `${message} Type ${chalk.cyan(expected)} to confirm:`,
+      },
+    ]);
+    return typed === expected;
+  }
+
+  /**
+   * Ask which copy of a stage file should win when they differ.
+   */
+  static async selectSyncDirection(
+    plainLabel: string,
+    encryptedLabel: string
+  ): Promise<'plain' | 'encrypted' | 'cancel'> {
+    const { direction } = await inquirer.prompt([
+      {
+        type: 'list',
+        name: 'direction',
+        message: 'Which copy should win?',
+        choices: [
+          {
+            name: `Keep plaintext — re-encrypt ${encryptedLabel} from ${plainLabel}`,
+            value: 'plain',
+          },
+          {
+            name: `Keep encrypted — overwrite ${plainLabel} from ${encryptedLabel}`,
+            value: 'encrypted',
+          },
+          { name: 'Cancel', value: 'cancel' },
+        ],
+        default: 'cancel',
+      },
+    ]);
+    return direction;
+  }
+
+  /**
    * Select operation mode
    */
   static async selectOperationMode(): Promise<
