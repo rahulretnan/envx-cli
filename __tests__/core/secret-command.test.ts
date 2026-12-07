@@ -186,9 +186,10 @@ gpgDescribe('envx secret (with real gpg)', () => {
       jest.spyOn(InteractiveUtils, 'promptSecretValue').mockResolvedValue('v');
       await executeSecretSet('A', { environment: 'staging', cwd: root });
 
-      const envrc = await fs.readFile(path.join(root, '.envrc'), 'utf-8');
-      expect(envrc).toContain('export PRODUCTION_SECRET=');
-      expect(envrc).toContain('export STAGING_SECRET="generated-secret"');
+      expect(await FileUtils.readEnvrcNearest(root)).toMatchObject({
+        PRODUCTION_SECRET: PASS,
+        STAGING_SECRET: 'generated-secret',
+      });
       const result = ExecUtils.decryptFileToString(
         path.join(root, '.env.staging.gpg'),
         'generated-secret'
