@@ -251,6 +251,37 @@ export type RunSchemaType = z.infer<typeof runSchema>;
 export const validateRunOptions = (data: unknown) =>
   validateSchema(runSchema, data);
 
+export const SYNC_SIDES = ['plain', 'encrypted'] as const;
+
+export const secretOptionsSchema = z.object({
+  name: z
+    .string()
+    .regex(
+      /^[A-Za-z_][A-Za-z0-9_]*$/,
+      'Variable name must start with a letter or underscore and contain only letters, digits, and underscores'
+    )
+    .optional(),
+  environment: z
+    .string()
+    .regex(
+      /^[a-zA-Z0-9_-]+$/,
+      'Environment name can only contain letters, numbers, hyphens, and underscores'
+    )
+    .optional(),
+  passphrase: z.string().optional(),
+  cwd: z.string().optional(),
+  stdin: z.boolean().optional(),
+  force: z.boolean().optional(),
+  yes: z.boolean().optional(),
+  syncFrom: z.enum(SYNC_SIDES).optional(),
+  from: z.enum(SYNC_SIDES).optional(),
+});
+
+export type SecretOptionsSchemaType = z.infer<typeof secretOptionsSchema>;
+
+export const validateSecretOptions = (data: unknown) =>
+  validateSchema(secretOptionsSchema, data);
+
 export const SKILL_AGENTS = ['agents', 'claude', 'cursor', 'codex'] as const;
 
 export const skillOptionsSchema = z.object({

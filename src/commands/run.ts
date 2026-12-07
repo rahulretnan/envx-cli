@@ -168,7 +168,7 @@ export const createRunCommand = (): Command => {
     )
     .option(
       '-e, --environment <stage>',
-      'Stage to load (resolves to .env.<stage>[.gpg] in cwd)'
+      'Stage to load (nearest .env.<stage>[.gpg] from cwd up to the project root)'
     )
     .option(
       '-f, --env-file <path>',
@@ -274,10 +274,10 @@ export async function executeRun(
 
   for (const raw of rawSources) {
     if (raw.kind === 'stage') {
-      const file = await FileUtils.resolveStageFile(raw.stage, cwd);
+      const file = await FileUtils.resolveStageFileUpward(raw.stage, cwd);
       if (!file) {
         throw new RunError(
-          `No env file found for stage '${raw.stage}' in ${cwd}. Looked for .env.${raw.stage}.gpg and .env.${raw.stage}`,
+          `No env file found for stage '${raw.stage}' in ${cwd} or its parents up to the project root. Looked for .env.${raw.stage}.gpg and .env.${raw.stage}`,
           ExitCode.FILE_ERROR
         );
       }

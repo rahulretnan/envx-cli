@@ -26,6 +26,32 @@ files. The files themselves carry their own local changelog tables.
 
 ---
 
+## 2026-12-07 — `envx secret` set/remove/list/sync; `run -e` resolves upward
+
+**Change type**: additive
+**Triggered by**: user request — manage individual variables without a raw `.env`
+
+**Code changes documented**: new `src/commands/secret.ts` and `src/utils/secret.ts`
+(`SecretUtils`); `ExecUtils.encryptStringToFile` (stdin plaintext, fd-3 passphrase,
+temp file + rename); `FileUtils.resolveStageDirUpward` / `resolveStageFileUpward`;
+`run -e` now uses the upward walk; new prompts in `InteractiveUtils`
+(`isInteractive`, `selectOrCreateEnvironment`, `promptSecretValue`,
+`confirmByTyping`, `selectSyncDirection`); `secretOptionsSchema`; one new tip.
+
+**Files rewritten** (4):
+
+- `commands/features/feature-secret.md` — new v1.0
+- `commands/features/feature-run.md` v1.0 → v1.1
+- `commands/commands.md` v1.2 → v1.3
+- `adr/0005-secret-in-place-encrypted-edits.md` — new
+
+**ADR triggered**: 0005-secret-in-place-encrypted-edits.md
+**Downstream actions required**:
+
+- [ ] None.
+
+---
+
 ## 2026-07-13 — Update note + tip after commands (`printAdvisories`)
 
 **Change type**: additive

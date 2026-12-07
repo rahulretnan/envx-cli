@@ -23,6 +23,7 @@ Environment file encryption and management tool for secure development workflows
   - [envx status](#envx-status)
   - [envx config](#envx-config)
   - [envx run](#envx-run)
+  - [envx secret](#envx-secret)
   - [envx files](#envx-files)
   - [envx skill](#envx-skill)
   - [Update notice & tips](#update-notice--tips)
@@ -484,15 +485,15 @@ The `--` separator is recommended — everything after it is passed literally to
 
 #### Options
 
-| Flag                            | Description                                                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `-e, --environment <stage>`     | Stage to load. Resolves to `<cwd>/.env.<stage>.gpg` (preferred) or `<cwd>/.env.<stage>`. cwd-only — no recursion. |
-| `-f, --env-file <path>`         | Explicit env file (repeatable). Encryption auto-detected by `.gpg` extension.                                     |
-| `--env <KEY=VAL>`               | Inline override (repeatable). Wins over file values (subject to `--overload`).                                    |
-| `-p, --passphrase <passphrase>` | GPG passphrase. Only used when any source is encrypted. Falls back to `.envrc` then interactive prompt.           |
-| `-c, --cwd <path>`              | Working directory for file resolution and the sub-process (default: `process.cwd()`).                             |
-| `--overload`                    | Let files and inline overrides beat existing `process.env` values.                                                |
-| `--dry-run`                     | Print resolved source list and injected key names, then exit. Never prints values.                                |
+| Flag                            | Description                                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `-e, --environment <stage>`     | Stage to load. Uses the nearest `.env.<stage>.gpg` (preferred) or `.env.<stage>`, walking up from cwd to the project root. |
+| `-f, --env-file <path>`         | Explicit env file (repeatable). Encryption auto-detected by `.gpg` extension.                                              |
+| `--env <KEY=VAL>`               | Inline override (repeatable). Wins over file values (subject to `--overload`).                                             |
+| `-p, --passphrase <passphrase>` | GPG passphrase. Only used when any source is encrypted. Falls back to `.envrc` then interactive prompt.                    |
+| `-c, --cwd <path>`              | Working directory for file resolution and the sub-process (default: `process.cwd()`).                                      |
+| `--overload`                    | Let files and inline overrides beat existing `process.env` values.                                                         |
+| `--dry-run`                     | Print resolved source list and injected key names, then exit. Never prints values.                                         |
 
 #### Examples
 
@@ -531,6 +532,57 @@ envx run -e production --dry-run -- npm start
 - The `--dry-run` output contains key names only — never values. It's safe to paste into issues or logs.
 - On decryption failure (wrong passphrase, corrupt file), `envx run` exits with a non-zero code and **does not** fall back to a plain `.env.<stage>` file if one exists. Encrypted-wins means encrypted is the source of truth; silent fallback would hide bugs.
 - The sub-process's exit code propagates back. If `npm test` exits 1, `envx run -e test -- npm test` also exits 1.
+
+### `envx secret`
+
+Set, remove, and list variables **inside** `.env.<stage>.gpg` without ever writing plaintext to disk. Combined with `envx run`, a project never needs a raw `.env` file: values go straight into the encrypted file, and `envx run` decrypts them in memory.
+
+#### Usage
+
+```bash
+# Set a variable (prompts twice for the value, masked)
+envx secret set DATABASE_URL -e production
+
+# Pipe a value in (CI, multiline values such as PEM keys)
+cat key.pem | envx secret set SIGNING_KEY -e production --stdin
+
+# Overwrite an existing variable without asking
+envx secret set API_KEY -e staging --force
+
+# Remove a variable (asks you to type its name to confirm)
+envx secret remove API_KEY -e staging
+envx secret rm API_KEY -e staging --yes   # skip the typed confirmation
+
+# List variable names — never values
+envx secret list                 # table: variables × stages
+envx secret ls -e production     # one stage
+
+# Reconcile a plaintext .env.<stage> that has drifted from the .gpg
+envx secret sync -e production                  # shows the diff, asks which side wins
+envx secret sync -e production --from encrypted # .gpg wins, plaintext is overwritten
+```
+
+#### Flags
+
+| Flag                             | Subcommands     | Description                                                             |
+| -------------------------------- | --------------- | ----------------------------------------------------------------------- |
+| `-e, --environment <env>`        | all             | Stage to edit. Prompted for when omitted in a terminal; required in CI. |
+| `--stdin`                        | `set`           | Read the value from stdin instead of prompting.                         |
+| `-f, --force`                    | `set`           | Overwrite an existing variable without asking.                          |
+| `-y, --yes`                      | `remove`        | Skip the typed confirmation.                                            |
+| `--sync-from <plain\|encrypted>` | `set`, `remove` | When the plaintext copy has diverged, let this side win first.          |
+| `--from <plain\|encrypted>`      | `sync`          | Side that wins.                                                         |
+| `-p, --passphrase <passphrase>`  | all             | Passphrase; otherwise `<STAGE>_SECRET` from `.envrc`, then a prompt.    |
+| `-c, --cwd <path>`               | all             | Working directory.                                                      |
+
+#### Behavior
+
+- **Which file**: envx walks up from the current directory to the project root and edits the first `.env.<stage>.gpg` (or `.env.<stage>`) it finds, so a package-local file in a monorepo wins over the root one. If none exists, `set` creates `.env.<stage>.gpg` at the project root. `envx run -e` resolves files the same way, so it works from any subdirectory.
+- **No plaintext on disk**: the file is decrypted in memory, one line is changed (comments and order are preserved), and the result is re-encrypted through a pipe to gpg. The new ciphertext is written to a temp file and renamed into place, so a failure never leaves a half-written file.
+- **Values are stored verbatim**: values are quoted and `$` is escaped so `envx run` reads back exactly what you typed — including quotes, `#`, `$`, and newlines. Values are never accepted as command-line arguments, so they can't end up in shell history.
+- **New stages**: if there is no `<STAGE>_SECRET` in `.envrc` yet, `set` offers to generate a passphrase and append it to `.envrc`.
+- **Plaintext copy present**: if `.env.<stage>` sits next to the `.gpg` and is identical, both are updated together. If they differ, envx refuses to edit, prints which variables differ (`+` only in plaintext, `-` only in encrypted, `~` value differs), and offers to sync in either direction. In non-interactive shells pass `--sync-from plain|encrypted` or run `envx secret sync`. `secret list` flags a diverged copy without changing anything.
+- **Plaintext only**: if only `.env.<stage>` exists, `set`/`remove` offer to encrypt it first.
 
 ### `envx files`
 

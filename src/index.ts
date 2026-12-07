@@ -14,6 +14,7 @@ import {
   showQuickStart,
 } from './commands/interactive';
 import { createRunCommand } from './commands/run';
+import { createSecretCommand } from './commands/secret';
 import { createSkillCommand, executeSkillAdd } from './commands/skill';
 import { ExitCode } from './types';
 import { CliUtils, ExecUtils } from './utils/exec';
@@ -58,6 +59,7 @@ async function createProgram(): Promise<Command> {
   program.addCommand(createInteractiveCommand());
   program.addCommand(createConfigCommand());
   program.addCommand(createRunCommand());
+  program.addCommand(createSecretCommand());
   program.addCommand(createFilesCommand());
   program.addCommand(createSkillCommand());
 

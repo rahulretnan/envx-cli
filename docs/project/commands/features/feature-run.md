@@ -30,15 +30,15 @@ The `--` separator passes everything after it literally to the sub-process.
 
 ## Flags
 
-| Flag                        | Meaning                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| `-e, --environment <stage>` | Load `<cwd>/.env.<stage>.gpg` (preferred) or `.env.<stage>`. **cwd-only, no upward walk.** |
-| `-f, --env-file <path>`     | Explicit env file (repeatable). `.gpg` suffix ⇒ decrypt.                                   |
-| `--env <KEY=VAL>`           | Inline override (repeatable).                                                              |
-| `-p, --passphrase <pass>`   | GPG passphrase; only used if a source is encrypted. Falls back to `.envrc` then prompt.    |
-| `--overload`                | Let files+inline beat existing `process.env`.                                              |
-| `--dry-run`                 | Print resolved sources + injected key names, then exit. Never prints values.               |
-| `-c, --cwd <path>`          | Working dir for resolution and the sub-process.                                            |
+| Flag                        | Meaning                                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `-e, --environment <stage>` | Load the nearest `.env.<stage>.gpg` (preferred) or `.env.<stage>`, walking up from cwd to the project root. |
+| `-f, --env-file <path>`     | Explicit env file (repeatable). `.gpg` suffix ⇒ decrypt.                                                    |
+| `--env <KEY=VAL>`           | Inline override (repeatable).                                                                               |
+| `-p, --passphrase <pass>`   | GPG passphrase; only used if a source is encrypted. Falls back to `.envrc` then prompt.                     |
+| `--overload`                | Let files+inline beat existing `process.env`.                                                               |
+| `--dry-run`                 | Print resolved sources + injected key names, then exit. Never prints values.                                |
+| `-c, --cwd <path>`          | Working dir for resolution and the sub-process.                                                             |
 
 ## Source & precedence
 
@@ -48,7 +48,7 @@ inline (`--env`, argv order).
 1. **`process.env` wins** over file values unless `--overload`.
 2. Within sources, later overrides earlier.
 3. When both `.env.<stage>` and `.env.<stage>.gpg` exist, the **encrypted** file
-   wins (`resolveStageFile`). No silent fallback to plaintext if decryption fails.
+   wins (`resolveStageFileUpward`). No silent fallback to plaintext if decryption fails.
 4. `${VAR}` expansion via `dotenv-expand` (own keys + `process.env`, non-mutating).
    Command substitution `$(...)` is **not** supported.
 
@@ -101,6 +101,7 @@ inline (`--env`, argv order).
 
 ## Changelog
 
-| Version | Date       | Changes                          |
-| ------- | ---------- | -------------------------------- |
-| 1.0     | 2026-07-12 | Initial reverse-engineered draft |
+| Version | Date       | Changes                                                              |
+| ------- | ---------- | -------------------------------------------------------------------- |
+| 1.1     | 2026-12-07 | `-e` resolves upward to the project root (shared with `envx secret`) |
+| 1.0     | 2026-07-12 | Initial reverse-engineered draft                                     |

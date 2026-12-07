@@ -1,7 +1,8 @@
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync, ChildProcess } from 'child_process';
-import { writeFileSync } from 'fs';
+import fs, { writeFileSync } from 'fs';
 import shell from 'shelljs';
+import { Writable } from 'stream';
 import { CommandResult } from '../types';
 
 export class ExecUtils {
@@ -166,6 +167,85 @@ export class ExecUtils {
       return { success: false, error: reason };
     }
     return { success: true, content: result.stdout };
+  }
+
+  /**
+   * Symmetrically encrypt an in-memory string to `outputPath`. Plaintext
+   * never touches disk: it is piped to gpg on stdin while the passphrase
+   * travels on a separate pipe (fd 3), so neither appears in argv.
+   *
+   * Output is written to a sibling temp file and renamed over
+   * `outputPath`, so a failed or interrupted run leaves the existing
+   * ciphertext intact.
+   */
+  static encryptStringToFile(
+    content: string,
+    outputPath: string,
+    passphrase: string
+  ): Promise<CommandResult> {
+    const tempPath = `${outputPath}.tmp-${process.pid}-${Date.now()}`;
+    const args = [
+      '--passphrase-fd',
+      '3',
+      '--pinentry-mode',
+      'loopback',
+      '--quiet',
+      '--yes',
+      '--batch',
+      '-c',
+      '-o',
+      tempPath,
+    ];
+
+    return new Promise(resolve => {
+      const fail = (reason: string) => {
+        if (fs.existsSync(tempPath)) {
+          fs.unlinkSync(tempPath);
+        }
+        resolve({
+          success: false,
+          message: `Command failed: ${reason}`,
+          errors: [reason],
+        });
+      };
+
+      let child: ChildProcess;
+      try {
+        child = spawn('gpg', args, {
+          stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+        });
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+        return;
+      }
+
+      let stderr = '';
+      child.stderr?.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.on('error', err => fail(err.message));
+      child.on('close', code => {
+        if (code !== 0) {
+          fail(stderr.trim() || `gpg exited with code ${code}`);
+          return;
+        }
+        try {
+          fs.renameSync(tempPath, outputPath);
+        } catch (err) {
+          fail(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        resolve({ success: true, message: 'Command executed successfully' });
+      });
+
+      // gpg may exit before draining a pipe (e.g. bad args); swallow EPIPE
+      // so the close handler reports the real error.
+      const passPipe = child.stdio[3] as Writable | null;
+      passPipe?.on('error', () => undefined);
+      child.stdin?.on('error', () => undefined);
+      passPipe?.end(`${passphrase}\n`);
+      child.stdin?.end(content);
+    });
   }
 
   /**
