@@ -25,6 +25,8 @@ class SecretError extends Error {
 type RawSecretOptions = any;
 
 type SyncSide = 'plain' | 'encrypted';
+type PendingSync = 'encrypt-plain' | SyncSide;
+type SyncFlag = '--from' | '--sync-from';
 
 export interface StageContext {
   stage: string;
@@ -37,6 +39,11 @@ export interface StageContext {
   plainExists: boolean;
 }
 
+interface PendingEnvrc {
+  varName: string;
+  value: string;
+}
+
 interface Vault {
   ctx: StageContext;
   passphrase: string;
@@ -45,8 +52,10 @@ interface Vault {
   mirrorPlain: boolean;
   /** No file existed yet; the first save creates it. */
   created: boolean;
-  /** Opening the vault reconciled or encrypted a plaintext copy. */
-  synced: boolean;
+  /** Pending sync chosen while opening the vault (committed on save/sync). */
+  pendingSync?: PendingSync;
+  /** Newly generated passphrase to save to `.envrc` when the write commits. */
+  pendingEnvrc?: PendingEnvrc;
 }
 
 const actionWrapper =
@@ -138,16 +147,33 @@ function requireGpg(): void {
 }
 
 /**
- * Stages visible from `cwd`: every stage name in the project whose file
- * resolves from `cwd` upward, plus stages listed in `.envxrc`.
+ * Stages known in the project. When `onlyVisible` is true, filters to stages
+ * whose env file actually resolves from `cwd` upward so pickers for
+ * `remove`/`sync` don't offer dead-end stages.
  */
-async function collectStages(cwd: string, root: string): Promise<string[]> {
+async function collectStages(
+  cwd: string,
+  root: string,
+  onlyVisible: boolean = false
+): Promise<string[]> {
   const names = new Set(await FileUtils.findAllEnvironments(root));
   const config = await FileUtils.readEnvxrc(root);
   for (const env of config.environments ?? []) {
     names.add(env);
   }
-  return [...names].sort();
+  const sorted = [...names].sort();
+  if (!onlyVisible) {
+    return sorted;
+  }
+
+  const visible: string[] = [];
+  for (const stage of sorted) {
+    const location = await FileUtils.resolveStageDirUpward(stage, cwd);
+    if (location.encryptedExists || location.plainExists) {
+      visible.push(stage);
+    }
+  }
+  return visible;
 }
 
 export async function resolveStageContext(
@@ -165,8 +191,15 @@ export async function resolveStageContext(
         ExitCode.INVALID_ARGS
       );
     }
+    const candidates = await collectStages(cwd, root, !opts.allowNew);
+    if (!opts.allowNew && candidates.length === 0) {
+      throw new SecretError(
+        `No environment files found from ${cwd} up to the project root.`,
+        ExitCode.FILE_ERROR
+      );
+    }
     stage = await InteractiveUtils.selectOrCreateEnvironment(
-      await collectStages(cwd, root),
+      candidates,
       opts.message,
       opts.allowNew
     );
@@ -197,9 +230,20 @@ async function appendEnvrcSecret(
     ? await fs.readFile(envrcPath, 'utf-8')
     : '';
   const separator = existing && !existing.endsWith('\n') ? '\n' : '';
+  // Single-quote passphrases containing shell metacharacters so direnv/bash
+  // does not expand them while FileUtils.readEnvrc still strips the outer quotes.
+  const hasShellMeta = /["$\\`]/.test(value);
+  let quote = '"';
+  if (hasShellMeta && !value.includes("'")) {
+    quote = "'";
+  } else if (hasShellMeta) {
+    CliUtils.warning(
+      `Passphrase for ${varName} contains both single quotes and shell metacharacters; check ${label(ctx, envrcPath)} if you use direnv.`
+    );
+  }
   await fs.writeFile(
     envrcPath,
-    `${existing}${separator}export ${varName}="${value}"\n`,
+    `${existing}${separator}export ${varName}=${quote}${value}${quote}\n`,
     'utf-8'
   );
   CliUtils.success(`Saved ${chalk.cyan(varName)} to ${label(ctx, envrcPath)}`);
@@ -209,21 +253,21 @@ async function appendEnvrcSecret(
 /**
  * Passphrase: -p > <STAGE>_SECRET in the nearest .envrc > prompt. When
  * `creating`, there is no ciphertext to check against, so offer to
- * generate one and persist it to .envrc.
+ * generate one and persist it to .envrc (deferred until the vault saves).
  */
 async function resolvePassphrase(
   ctx: StageContext,
   rawOptions: RawSecretOptions,
   creating: boolean
-): Promise<string> {
+): Promise<{ passphrase: string; pendingEnvrc?: PendingEnvrc }> {
   if (rawOptions.passphrase) {
-    return String(rawOptions.passphrase);
+    return { passphrase: String(rawOptions.passphrase) };
   }
 
   const varName = FileUtils.generateSecretVariableName(ctx.stage);
   const envrc = await FileUtils.readEnvrcNearest(ctx.cwd);
   if (envrc[varName]) {
-    return envrc[varName];
+    return { passphrase: envrc[varName] };
   }
 
   if (!InteractiveUtils.isInteractive()) {
@@ -234,9 +278,11 @@ async function resolvePassphrase(
   }
 
   if (!creating) {
-    return InteractiveUtils.promptPassphrase(
-      `Enter passphrase for ${ctx.stage} (${varName}):`
-    );
+    return {
+      passphrase: await InteractiveUtils.promptPassphrase(
+        `Enter passphrase for ${ctx.stage} (${varName}):`
+      ),
+    };
   }
 
   CliUtils.info(
@@ -249,13 +295,16 @@ async function resolvePassphrase(
       true
     )
   ) {
-    await appendEnvrcSecret(ctx, varName, generated);
-  } else {
-    CliUtils.warning(
-      'Passphrase not saved — keep it somewhere safe, it is required to decrypt.'
-    );
+    return {
+      passphrase: generated,
+      pendingEnvrc: { varName, value: generated },
+    };
   }
-  return generated;
+
+  CliUtils.warning(
+    'Passphrase not saved — keep it somewhere safe, it is required to decrypt.'
+  );
+  return { passphrase: generated };
 }
 
 function decryptOrThrow(ctx: StageContext, passphrase: string): string {
@@ -320,16 +369,17 @@ export function printDiff(
 }
 
 /**
- * Both copies exist and differ: show the key-level diff and let one side
- * win (flag or prompt). Returns the winning content.
+ * Both copies exist and differ: show the key-level diff and decide which side
+ * wins (flag or prompt). Does not write to disk yet — callers commit via
+ * `saveVault` or `commitSync` once all validations and prompts succeed.
  */
-async function reconcile(
+async function chooseSyncDirection(
   ctx: StageContext,
   plain: string,
   encrypted: string,
-  passphrase: string,
-  side: SyncSide | undefined
-): Promise<string> {
+  side: SyncSide | undefined,
+  syncFlag: SyncFlag
+): Promise<{ direction: SyncSide; content: string }> {
   const plainLabel = label(ctx, ctx.plainPath);
   const encLabel = label(ctx, ctx.encryptedPath);
   printDiff(ctx, plain, encrypted);
@@ -337,11 +387,12 @@ async function reconcile(
   let direction: SyncSide | 'cancel' | undefined = side;
   if (!direction) {
     if (!InteractiveUtils.isInteractive()) {
-      throw new SecretError(
-        `Refusing to edit while ${plainLabel} and ${encLabel} differ. ` +
-          `Re-run with --sync-from plain|encrypted, or run "envx secret sync -e ${ctx.stage}".`,
-        ExitCode.INVALID_ARGS
-      );
+      const message =
+        syncFlag === '--from'
+          ? `Refusing to sync while ${plainLabel} and ${encLabel} differ. Re-run with --from plain|encrypted.`
+          : `Refusing to edit while ${plainLabel} and ${encLabel} differ. ` +
+            `Re-run with --sync-from plain|encrypted, or run "envx secret sync -e ${ctx.stage}".`;
+      throw new SecretError(message, ExitCode.INVALID_ARGS);
     }
     direction = await InteractiveUtils.selectSyncDirection(
       plainLabel,
@@ -356,24 +407,20 @@ async function reconcile(
     );
   }
 
-  if (direction === 'plain') {
-    await encryptOrThrow(ctx, plain, passphrase);
-    CliUtils.success(`Re-encrypted ${encLabel} from ${plainLabel}`);
-    return plain;
-  }
-
-  await fs.writeFile(ctx.plainPath, encrypted, 'utf-8');
-  CliUtils.success(`Overwrote ${plainLabel} from ${encLabel}`);
-  return encrypted;
+  return {
+    direction,
+    content: direction === 'plain' ? plain : encrypted,
+  };
 }
 
 async function openVault(
   ctx: StageContext,
   rawOptions: RawSecretOptions,
-  opts: { allowCreate: boolean; side?: SyncSide }
+  opts: { allowCreate: boolean; side?: SyncSide; syncFlag?: SyncFlag }
 ): Promise<Vault> {
   const plainLabel = label(ctx, ctx.plainPath);
   const encLabel = label(ctx, ctx.encryptedPath);
+  const syncFlag: SyncFlag = opts.syncFlag ?? '--sync-from';
 
   if (!ctx.encryptedExists && !ctx.plainExists) {
     if (!opts.allowCreate) {
@@ -382,14 +429,18 @@ async function openVault(
         ExitCode.FILE_ERROR
       );
     }
-    const passphrase = await resolvePassphrase(ctx, rawOptions, true);
+    const { passphrase, pendingEnvrc } = await resolvePassphrase(
+      ctx,
+      rawOptions,
+      true
+    );
     return {
       ctx,
       passphrase,
       content: '',
       mirrorPlain: false,
       created: true,
-      synced: false,
+      pendingEnvrc,
     };
   }
 
@@ -410,25 +461,28 @@ async function openVault(
     }
     if (!agree) {
       throw new SecretError(
-        `Encrypt it first with "envx encrypt -e ${ctx.stage}", or pass --sync-from plain.`,
+        `Encrypt it first with "envx encrypt -e ${ctx.stage}", or pass ${syncFlag} plain.`,
         ExitCode.INVALID_ARGS
       );
     }
-    const passphrase = await resolvePassphrase(ctx, rawOptions, true);
+    const { passphrase, pendingEnvrc } = await resolvePassphrase(
+      ctx,
+      rawOptions,
+      true
+    );
     const content = await fs.readFile(ctx.plainPath, 'utf-8');
-    await encryptOrThrow(ctx, content, passphrase);
-    CliUtils.success(`Encrypted ${plainLabel} to ${encLabel}`);
     return {
       ctx,
       passphrase,
       content,
       mirrorPlain: true,
       created: false,
-      synced: true,
+      pendingSync: 'encrypt-plain',
+      pendingEnvrc,
     };
   }
 
-  const passphrase = await resolvePassphrase(ctx, rawOptions, false);
+  const { passphrase } = await resolvePassphrase(ctx, rawOptions, false);
   const encrypted = decryptOrThrow(ctx, passphrase);
 
   if (!ctx.plainExists) {
@@ -438,7 +492,6 @@ async function openVault(
       content: encrypted,
       mirrorPlain: false,
       created: false,
-      synced: false,
     };
   }
 
@@ -450,19 +503,62 @@ async function openVault(
       content: encrypted,
       mirrorPlain: true,
       created: false,
-      synced: false,
     };
   }
 
-  const content = await reconcile(ctx, plain, encrypted, passphrase, opts.side);
+  const { direction, content } = await chooseSyncDirection(
+    ctx,
+    plain,
+    encrypted,
+    opts.side,
+    syncFlag
+  );
   return {
     ctx,
     passphrase,
     content,
     mirrorPlain: true,
     created: false,
-    synced: true,
+    pendingSync: direction,
   };
+}
+
+function reportSync(ctx: StageContext, pendingSync?: PendingSync): void {
+  if (!pendingSync) {
+    return;
+  }
+  const plainLabel = label(ctx, ctx.plainPath);
+  const encLabel = label(ctx, ctx.encryptedPath);
+  if (pendingSync === 'encrypt-plain') {
+    CliUtils.success(`Encrypted ${plainLabel} to ${encLabel}`);
+  } else if (pendingSync === 'plain') {
+    CliUtils.success(`Re-encrypted ${encLabel} from ${plainLabel}`);
+  } else {
+    CliUtils.success(`Overwrote ${plainLabel} from ${encLabel}`);
+  }
+}
+
+async function commitSync(vault: Vault): Promise<void> {
+  const { ctx, pendingSync } = vault;
+  if (!pendingSync) {
+    return;
+  }
+  if (pendingSync === 'encrypt-plain' || pendingSync === 'plain') {
+    await encryptOrThrow(ctx, vault.content, vault.passphrase);
+  } else {
+    await fs.writeFile(ctx.plainPath, vault.content, 'utf-8');
+  }
+  if (vault.pendingEnvrc) {
+    await appendEnvrcSecret(
+      ctx,
+      vault.pendingEnvrc.varName,
+      vault.pendingEnvrc.value
+    );
+  }
+  if (pendingSync === 'encrypt-plain') {
+    await ensureGitignore(ctx);
+  }
+  reportSync(ctx, pendingSync);
 }
 
 async function saveVault(vault: Vault, content: string): Promise<void> {
@@ -471,10 +567,20 @@ async function saveVault(vault: Vault, content: string): Promise<void> {
   if (vault.mirrorPlain) {
     await fs.writeFile(ctx.plainPath, content, 'utf-8');
   }
+  if (vault.pendingEnvrc) {
+    await appendEnvrcSecret(
+      ctx,
+      vault.pendingEnvrc.varName,
+      vault.pendingEnvrc.value
+    );
+  }
   if (vault.created) {
     CliUtils.success(`Created ${label(ctx, ctx.encryptedPath)}`);
     await ensureGitignore(ctx);
+  } else if (vault.pendingSync === 'encrypt-plain') {
+    await ensureGitignore(ctx);
   }
+  reportSync(ctx, vault.pendingSync);
 }
 
 function reportMirror(vault: Vault): void {
@@ -536,6 +642,15 @@ export async function executeSecretSet(
     allowNew: true,
     message: `Select environment to set ${name} in:`,
   });
+
+  if (!options.stdin && !InteractiveUtils.isInteractive()) {
+    throw new SecretError(
+      `No value given and this shell is not interactive. Run "envx secret set ${name} -e ${ctx.stage}" in your own terminal to type the value, ` +
+        'or pipe in a generated value with --stdin. Never paste a real secret into a command line or an AI chat.',
+      ExitCode.INVALID_ARGS
+    );
+  }
+
   const vault = await openVault(ctx, rawOptions, {
     allowCreate: true,
     side: options.syncFrom,
@@ -554,23 +669,16 @@ export async function executeSecretSet(
       false
     );
     if (!overwrite) {
-      CliUtils.info('Cancelled — nothing was changed.');
-      return;
+      throw new SecretError(
+        'Cancelled — nothing was changed.',
+        ExitCode.USER_CANCELLED
+      );
     }
   }
 
-  let value: string;
-  if (options.stdin) {
-    value = await readStdinValue();
-  } else if (InteractiveUtils.isInteractive()) {
-    value = await InteractiveUtils.promptSecretValue(name);
-  } else {
-    throw new SecretError(
-      `No value given and this shell is not interactive. Run "envx secret set ${name} -e ${ctx.stage}" in your own terminal to type the value, ` +
-        'or pipe in a generated value with --stdin. Never paste a real secret into a command line or an AI chat.',
-      ExitCode.INVALID_ARGS
-    );
-  }
+  const value = options.stdin
+    ? await readStdinValue()
+    : await InteractiveUtils.promptSecretValue(name);
 
   if (value === '') {
     throw new SecretError('Value cannot be empty', ExitCode.INVALID_ARGS);
@@ -657,7 +765,8 @@ interface StageListing {
 
 export async function listStage(
   ctx: StageContext,
-  rawOptions: RawSecretOptions
+  rawOptions: RawSecretOptions,
+  strict: boolean = false
 ): Promise<StageListing> {
   const listing: StageListing = {
     stage: ctx.stage,
@@ -675,20 +784,29 @@ export async function listStage(
   }
 
   let passphrase: string;
-  try {
-    passphrase = await resolvePassphrase(ctx, rawOptions, false);
-  } catch {
-    listing.notes.push(chalk.gray('locked — no passphrase available'));
-    return listing;
+  if (strict) {
+    ({ passphrase } = await resolvePassphrase(ctx, rawOptions, false));
+  } else {
+    try {
+      ({ passphrase } = await resolvePassphrase(ctx, rawOptions, false));
+    } catch {
+      listing.notes.push(chalk.gray('locked — no passphrase available'));
+      return listing;
+    }
   }
 
-  const result = ExecUtils.decryptFileToString(ctx.encryptedPath, passphrase);
-  if (!result.success) {
-    listing.notes.push(chalk.red('could not decrypt (wrong passphrase?)'));
-    return listing;
+  let encrypted: string;
+  if (strict) {
+    encrypted = decryptOrThrow(ctx, passphrase);
+  } else {
+    const result = ExecUtils.decryptFileToString(ctx.encryptedPath, passphrase);
+    if (!result.success) {
+      listing.notes.push(chalk.red('could not decrypt (wrong passphrase?)'));
+      return listing;
+    }
+    encrypted = result.content ?? '';
   }
 
-  const encrypted = result.content ?? '';
   listing.keys = SecretUtils.listKeys(encrypted);
 
   if (ctx.plainExists) {
@@ -713,8 +831,9 @@ export async function executeSecretList(
 
   const cwd = path.resolve(rawOptions.cwd || ExecUtils.getCurrentDir());
   const root = (await FileUtils.findProjectRoot(cwd)) ?? cwd;
+  const singleStage = Boolean(rawOptions.environment);
 
-  const stages = rawOptions.environment
+  const stages = singleStage
     ? [String(rawOptions.environment)]
     : await collectStages(cwd, root);
 
@@ -723,7 +842,7 @@ export async function executeSecretList(
     const location = await FileUtils.resolveStageDirUpward(stage, cwd);
     const ctx: StageContext = { stage, cwd, root, ...location };
     if (!ctx.encryptedExists && !ctx.plainExists) {
-      if (rawOptions.environment) {
+      if (singleStage) {
         throw new SecretError(
           `No env file for '${stage}' found from ${cwd} up to the project root.`,
           ExitCode.FILE_ERROR
@@ -731,7 +850,7 @@ export async function executeSecretList(
       }
       continue;
     }
-    listings.push(await listStage(ctx, rawOptions));
+    listings.push(await listStage(ctx, rawOptions, singleStage));
   }
 
   CliUtils.header('Secrets');
@@ -821,10 +940,13 @@ export async function executeSecretSync(
   const vault = await openVault(ctx, rawOptions, {
     allowCreate: false,
     side: options.from,
+    syncFlag: '--from',
   });
-  if (!vault.synced) {
+  if (!vault.pendingSync) {
     CliUtils.success(
       `${label(ctx, ctx.plainPath)} and ${label(ctx, ctx.encryptedPath)} are already in sync.`
     );
+    return;
   }
+  await commitSync(vault);
 }

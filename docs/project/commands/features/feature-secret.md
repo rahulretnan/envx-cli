@@ -94,6 +94,7 @@ message that says the same thing.
 
 ## Changelog
 
-| Version | Date       | Changes                             |
-| ------- | ---------- | ----------------------------------- |
-| 1.0     | 2026-12-07 | Initial — `envx secret` implemented |
+| Version | Date       | Changes                                |
+| ------- | ---------- | -------------------------------------- |
+| 1.1     | 2026-12-07 | Single value prompt; AI agent guidance |
+| 1.0     | 2026-12-07 | Initial — `envx secret` implemented    |

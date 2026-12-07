@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import { execSync, spawn, spawnSync, ChildProcess } from 'child_process';
+import crypto from 'crypto';
 import fs, { writeFileSync } from 'fs';
 import shell from 'shelljs';
 import { Writable } from 'stream';
@@ -183,7 +184,8 @@ export class ExecUtils {
     outputPath: string,
     passphrase: string
   ): Promise<CommandResult> {
-    const tempPath = `${outputPath}.tmp-${process.pid}-${Date.now()}`;
+    const nonce = crypto.randomBytes(4).toString('hex');
+    const tempPath = `${outputPath}.tmp-${process.pid}-${Date.now()}-${nonce}`;
     const args = [
       '--passphrase-fd',
       '3',
@@ -198,10 +200,23 @@ export class ExecUtils {
     ];
 
     return new Promise(resolve => {
-      const fail = (reason: string) => {
-        if (fs.existsSync(tempPath)) {
-          fs.unlinkSync(tempPath);
+      let settled = false;
+      const cleanupTemp = () => {
+        try {
+          if (fs.existsSync(tempPath)) {
+            fs.unlinkSync(tempPath);
+          }
+        } catch {
+          // Best-effort cleanup of temp ciphertext
         }
+      };
+
+      const fail = (reason: string) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanupTemp();
         resolve({
           success: false,
           message: `Command failed: ${reason}`,
@@ -209,10 +224,18 @@ export class ExecUtils {
         });
       };
 
+      const succeed = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve({ success: true, message: 'Command executed successfully' });
+      };
+
       let child: ChildProcess;
       try {
         child = spawn('gpg', args, {
-          stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+          stdio: ['pipe', 'ignore', 'pipe', 'pipe'],
         });
       } catch (err) {
         fail(err instanceof Error ? err.message : String(err));
@@ -225,6 +248,9 @@ export class ExecUtils {
       });
       child.on('error', err => fail(err.message));
       child.on('close', code => {
+        if (settled) {
+          return;
+        }
         if (code !== 0) {
           fail(stderr.trim() || `gpg exited with code ${code}`);
           return;
@@ -235,7 +261,7 @@ export class ExecUtils {
           fail(err instanceof Error ? err.message : String(err));
           return;
         }
-        resolve({ success: true, message: 'Command executed successfully' });
+        succeed();
       });
 
       // gpg may exit before draining a pipe (e.g. bad args); swallow EPIPE

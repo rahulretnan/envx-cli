@@ -39,3 +39,6 @@ removes the need for any plaintext env file in a project.
 - Listing variable names requires decrypting (names are not stored in clear).
 - The diverged-copy check compares raw text, so comment-only differences also
   block edits until synced (reported as "formatting differs").
+- Passing the passphrase via `--passphrase-fd 3` with a fourth Node stdio pipe
+  is POSIX-specific (macOS/Linux); native Windows `gpg.exe` generally does not
+  inherit fd 3.

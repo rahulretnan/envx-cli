@@ -19,9 +19,20 @@ export interface EnvDiff {
 }
 
 // Mirrors dotenv's line grammar closely enough to locate entries, including
-// quoted values that span multiple lines (e.g. PEM keys).
+// quoted values that span multiple lines (e.g. PEM keys). Anchoring the tail
+// to an optional comment + line end prevents a quoted value ending in `\` from
+// swallowing subsequent lines.
 const ENTRY_PATTERN =
-  /^[ \t]*(export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^\r\n]*)[^\r\n]*/gm;
+  /^[ \t]*(export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*(?:'(?:\\'|[^'])*'|"(?:\\"|[^"])*"|`(?:\\`|[^`])*`|[^#\r\n]*)[ \t]*(?:#[^\r\n]*)?(?=\r?$)/gm;
+
+const PROBE_NEIGHBORS: ReadonlyArray<[string, string]> = [
+  ['__ENVX_NEXT__="ok"', 'ok'],
+  ["__ENVX_NEXT__='ok'", 'ok'],
+  ['__ENVX_NEXT__=`ok`', 'ok'],
+  ['__ENVX_NEXT__=x"', 'x"'],
+  ["__ENVX_NEXT__=x'", "x'"],
+  ['__ENVX_NEXT__=x`', 'x`'],
+];
 
 /**
  * Pure helpers for editing `.env` content in memory. `envx secret` uses
@@ -45,26 +56,78 @@ export class SecretUtils {
   }
 
   /**
-   * Encode a raw value so it parses back to exactly the same string.
+   * Encode a raw value so it parses back to exactly the same string without
+   * interfering with neighboring entries in either dotenv or `findEntries`.
    * `$` is always escaped because dotenv-expand expands it in every quote
-   * style. Returns null when no quoting style round-trips.
+   * style. Returns null when no quoting style round-trips safely.
    */
   static encodeValue(value: string): string | null {
     const escaped = value.replace(/\$/g, '\\$');
-    const candidates = [
-      `"${escaped.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}"`,
+    const doubleEscaped = escaped.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+
+    const candidates: string[] = [];
+    // Prefer quoting styles that contain neither their own quote character
+    // nor a trailing backslash (which dotenv's regex treats as escaping the
+    // closing quote).
+    if (!doubleEscaped.includes('"') && !doubleEscaped.endsWith('\\')) {
+      candidates.push(`"${doubleEscaped}"`);
+    }
+    if (!escaped.includes("'") && !escaped.endsWith('\\')) {
+      candidates.push(`'${escaped}'`);
+    }
+    if (!escaped.includes('`') && !escaped.endsWith('\\')) {
+      candidates.push(`\`${escaped}\``);
+    }
+    // Unquoted handles values ending in a literal backslash (e.g. `C:\path\`)
+    // or mixing all three quote styles when there are no hashes/newlines/edge spaces.
+    candidates.push(escaped);
+    // Permissive quoted fallbacks (validated against the multi-line probe below).
+    candidates.push(
+      `"${doubleEscaped}"`,
       `'${escaped}'`,
       `\`${escaped}\``,
-      `"${escaped}"`,
-    ];
+      `"${escaped}"`
+    );
 
+    const seen = new Set<string>();
     for (const candidate of candidates) {
-      const parsed = this.parseAsRun(`__ENVX_PROBE__=${candidate}\n`);
-      if (parsed.__ENVX_PROBE__ === value) {
+      if (seen.has(candidate)) {
+        continue;
+      }
+      seen.add(candidate);
+      if (this.probeEncoded(candidate, value)) {
         return candidate;
       }
     }
     return null;
+  }
+
+  private static probeEncoded(candidate: string, expected: string): boolean {
+    for (const [neighborLine, expectedNext] of PROBE_NEIGHBORS) {
+      const probe = `__ENVX_PROBE__=${candidate}\n${neighborLine}\n`;
+      const parsed = dotenv.parse(probe);
+      expand({
+        parsed,
+        processEnv: { HOME: '/envx-probe-home', USER: 'envx-probe-user' },
+      });
+
+      if (
+        parsed.__ENVX_PROBE__ !== expected ||
+        parsed.__ENVX_NEXT__ !== expectedNext
+      ) {
+        return false;
+      }
+
+      const entries = this.findEntries(probe);
+      if (
+        entries.length !== 2 ||
+        entries[0].key !== '__ENVX_PROBE__' ||
+        entries[1].key !== '__ENVX_NEXT__'
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static findEntries(content: string): EnvEntry[] {
@@ -132,9 +195,11 @@ export class SecretUtils {
   static diffEnv(plain: string, encrypted: string): EnvDiff {
     const a = dotenv.parse(plain);
     const b = dotenv.parse(encrypted);
-    const onlyInPlain = Object.keys(a).filter(k => !(k in b));
-    const onlyInEncrypted = Object.keys(b).filter(k => !(k in a));
-    const changed = Object.keys(a).filter(k => k in b && a[k] !== b[k]);
+    const has = (obj: Record<string, string>, key: string) =>
+      Object.prototype.hasOwnProperty.call(obj, key);
+    const onlyInPlain = Object.keys(a).filter(k => !has(b, k));
+    const onlyInEncrypted = Object.keys(b).filter(k => !has(a, k));
+    const changed = Object.keys(a).filter(k => has(b, k) && a[k] !== b[k]);
     const formattingOnly =
       plain !== encrypted &&
       onlyInPlain.length === 0 &&

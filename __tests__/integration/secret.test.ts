@@ -178,4 +178,82 @@ gpgDescribe('envx secret (integration)', () => {
     expect(set('1BAD', 'v', ['-e', 'production']).code).toBe(2);
     expect(set('GOOD', 'v').code).toBe(2);
   });
+
+  it('does not mutate diverged files when set or remove fails validation in non-interactive shells', async () => {
+    set('A', '1', ['-e', 'production']);
+    const plainFile = path.join(root, '.env.production');
+    await fs.writeFile(plainFile, 'A="1"\nEXTRA=2\n');
+
+    // Missing --stdin
+    const noStdin = cli(
+      ['secret', 'set', 'B', '-e', 'production', '--sync-from', 'encrypted'],
+      root
+    );
+    expect(noStdin.code).toBe(2);
+    expect(await fs.readFile(plainFile, 'utf-8')).toBe('A="1"\nEXTRA=2\n');
+
+    // Missing --force on existing key
+    const noForce = set('A', '9', [
+      '-e',
+      'production',
+      '--sync-from',
+      'encrypted',
+    ]);
+    expect(noForce.code).toBe(2);
+    expect(await fs.readFile(plainFile, 'utf-8')).toBe('A="1"\nEXTRA=2\n');
+
+    // Missing --yes on remove
+    const noYes = cli(
+      ['secret', 'remove', 'A', '-e', 'production', '--sync-from', 'encrypted'],
+      root
+    );
+    expect(noYes.code).toBe(2);
+    expect(await fs.readFile(plainFile, 'utf-8')).toBe('A="1"\nEXTRA=2\n');
+  });
+
+  it('secret sync suggests --from (not --sync-from) in non-interactive shells', async () => {
+    set('A', '1', ['-e', 'production']);
+    await fs.writeFile(path.join(root, '.env.production'), 'A="1"\nEXTRA=2\n');
+
+    const refused = cli(['secret', 'sync', '-e', 'production'], root);
+    expect(refused.code).toBe(2);
+    expect(refused.output).toMatch(/--from plain\|encrypted/);
+    expect(refused.output).not.toMatch(/--sync-from/);
+  });
+
+  it('secret list -e exits 4 on a wrong passphrase', () => {
+    set('A', '1', ['-e', 'production']);
+    const failed = cli(
+      ['secret', 'list', '-e', 'production', '-p', 'wrong-pass'],
+      root
+    );
+    expect(failed.code).toBe(4);
+  });
+
+  it('round-trips a trailing-backslash value without corrupting neighboring keys', () => {
+    expect(set('PATH_VAL', 'trailing\\', ['-e', 'production']).code).toBe(0);
+    expect(set('OTHER', 'keep-me', ['-e', 'production']).code).toBe(0);
+
+    const ran = cli(
+      [
+        'run',
+        '-e',
+        'production',
+        '--',
+        'node',
+        '-e',
+        'process.stdout.write(JSON.stringify([process.env.PATH_VAL, process.env.OTHER]))',
+      ],
+      root
+    );
+    expect(ran.code).toBe(0);
+    expect(ran.output).toBe(JSON.stringify(['trailing\\', 'keep-me']));
+
+    expect(
+      cli(['secret', 'rm', 'PATH_VAL', '-e', 'production', '--yes'], root).code
+    ).toBe(0);
+    const list = cli(['secret', 'ls', '-e', 'production'], root);
+    expect(list.output).toMatch(/^\s+OTHER$/m);
+    expect(list.output).not.toMatch(/^\s+PATH_VAL$/m);
+  });
 });

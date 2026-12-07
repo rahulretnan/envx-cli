@@ -10,6 +10,7 @@ import {
 } from '../../src/commands/secret';
 import { ExitCode } from '../../src/types';
 import { ExecUtils } from '../../src/utils/exec';
+import { FileUtils } from '../../src/utils/file';
 import { InteractiveUtils } from '../../src/utils/interactive';
 
 let hasGpg = true;
@@ -96,9 +97,63 @@ gpgDescribe('envx secret (with real gpg)', () => {
       await seed('A=1\n');
       jest.spyOn(InteractiveUtils, 'confirmOperation').mockResolvedValue(false);
       const prompt = jest.spyOn(InteractiveUtils, 'promptSecretValue');
-      await executeSecretSet('A', { environment: 'production', cwd: root });
+      await expect(
+        executeSecretSet('A', { environment: 'production', cwd: root })
+      ).rejects.toMatchObject({ exitCode: ExitCode.USER_CANCELLED });
       expect(prompt).not.toHaveBeenCalled();
       expect(decrypt()).toBe('A=1\n');
+    });
+
+    it('leaves diverged files untouched when overwrite is declined after picking sync direction', async () => {
+      await seed('A=1\n');
+      await fs.writeFile(plainPath, 'A=2\nEXTRA=3\n');
+      jest
+        .spyOn(InteractiveUtils, 'selectSyncDirection')
+        .mockResolvedValue('encrypted');
+      jest.spyOn(InteractiveUtils, 'confirmOperation').mockResolvedValue(false);
+
+      await expect(
+        executeSecretSet('A', { environment: 'production', cwd: root })
+      ).rejects.toMatchObject({ exitCode: ExitCode.USER_CANCELLED });
+      expect(decrypt()).toBe('A=1\n');
+      expect(await fs.readFile(plainPath, 'utf-8')).toBe('A=2\nEXTRA=3\n');
+    });
+
+    it('does not write to .envrc if value entry fails for a brand-new stage', async () => {
+      jest
+        .spyOn(InteractiveUtils, 'promptSecret')
+        .mockResolvedValue('generated-secret');
+      jest.spyOn(InteractiveUtils, 'confirmOperation').mockResolvedValue(true);
+      jest
+        .spyOn(InteractiveUtils, 'promptSecretValue')
+        .mockResolvedValue('foo # bar\\');
+
+      await expect(
+        executeSecretSet('A', { environment: 'staging', cwd: root })
+      ).rejects.toMatchObject({ exitCode: ExitCode.INVALID_ARGS });
+
+      const envrc = await fs.readFile(path.join(root, '.envrc'), 'utf-8');
+      expect(envrc).not.toContain('STAGING_SECRET');
+      expect(await fs.pathExists(path.join(root, '.env.staging.gpg'))).toBe(
+        false
+      );
+    });
+
+    it('single-quotes a custom passphrase with shell metacharacters in .envrc', async () => {
+      const customPass = 'p@ss$word"1';
+      jest
+        .spyOn(InteractiveUtils, 'promptSecret')
+        .mockResolvedValue(customPass);
+      jest.spyOn(InteractiveUtils, 'confirmOperation').mockResolvedValue(true);
+      jest.spyOn(InteractiveUtils, 'promptSecretValue').mockResolvedValue('v');
+
+      await executeSecretSet('A', { environment: 'staging', cwd: root });
+
+      const envrc = await fs.readFile(path.join(root, '.envrc'), 'utf-8');
+      expect(envrc).toContain(`export STAGING_SECRET='${customPass}'`);
+      expect((await FileUtils.readEnvrcNearest(root)).STAGING_SECRET).toBe(
+        customPass
+      );
     });
 
     it('prompts for the stage when -e is omitted', async () => {
@@ -203,6 +258,30 @@ gpgDescribe('envx secret (with real gpg)', () => {
         executeSecretRemove('A', { environment: 'staging', cwd: root })
       ).rejects.toMatchObject({ exitCode: ExitCode.FILE_ERROR });
     });
+
+    it('only offers stages with visible env files when -e is omitted', async () => {
+      await seed('A=1\n');
+      await fs.writeJson(path.join(root, '.envxrc'), {
+        environments: ['production', 'staging', 'development'],
+      });
+      const select = jest
+        .spyOn(InteractiveUtils, 'selectOrCreateEnvironment')
+        .mockResolvedValue('production');
+      jest.spyOn(InteractiveUtils, 'confirmByTyping').mockResolvedValue(true);
+
+      await executeSecretRemove('A', { cwd: root });
+      expect(select).toHaveBeenCalledWith(
+        ['production'],
+        expect.any(String),
+        false
+      );
+    });
+
+    it('errors with FILE_ERROR when -e is omitted and no env files exist', async () => {
+      await expect(
+        executeSecretRemove('A', { cwd: root })
+      ).rejects.toMatchObject({ exitCode: ExitCode.FILE_ERROR });
+    });
   });
 
   describe('sync', () => {
@@ -232,6 +311,26 @@ gpgDescribe('envx secret (with real gpg)', () => {
       const printed = (console.log as jest.Mock).mock.calls.flat().join('\n');
       expect(printed).toContain('A');
       expect(printed).not.toContain('super-secret-value');
+    });
+
+    it('fails with GPG_ERROR when -e is given with a wrong passphrase', async () => {
+      await seed('A=1\n');
+      await expect(
+        executeSecretList({
+          environment: 'production',
+          cwd: root,
+          passphrase: 'wrong',
+        })
+      ).rejects.toMatchObject({ exitCode: ExitCode.GPG_ERROR });
+    });
+
+    it('fails with INVALID_ARGS when -e is given with no passphrase in non-interactive mode', async () => {
+      await seed('A=1\n');
+      await fs.remove(path.join(root, '.envrc'));
+      jest.spyOn(InteractiveUtils, 'isInteractive').mockReturnValue(false);
+      await expect(
+        executeSecretList({ environment: 'production', cwd: root })
+      ).rejects.toMatchObject({ exitCode: ExitCode.INVALID_ARGS });
     });
   });
 });

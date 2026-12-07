@@ -31,10 +31,31 @@ describe('SecretUtils', () => {
       ['newlines', '-----BEGIN-----\nabc\n-----END-----'],
       ['literal backslash-n', 'C:\\new\\path'],
       ['equals signs', 'a=b=c'],
+      ['trailing backslash', 'trailing\\'],
+      ['windows path with trailing backslash', 'C:\\new\\path\\'],
+      ['all three quote styles', 'it\'s "quoted" `tick`'],
+      ['multiline with quotes', 'line1\n"line2"\n\'line3\''],
     ])('round-trips a value with %s', (_label, value) => {
       const encoded = SecretUtils.encodeValue(value);
       expect(encoded).not.toBeNull();
-      expect(SecretUtils.parseAsRun(`K=${encoded}\n`).K).toBe(value);
+      const content = `K=${encoded}\nNEXT="ok"\nTAIL=x"\n`;
+      const parsed = SecretUtils.parseAsRun(content);
+      expect(parsed.K).toBe(value);
+      expect(parsed.NEXT).toBe('ok');
+      expect(parsed.TAIL).toBe('x"');
+      expect(SecretUtils.findEntries(content).map(e => e.key)).toEqual([
+        'K',
+        'NEXT',
+        'TAIL',
+      ]);
+    });
+
+    it('avoids unescaped internal quotes when a clean quote style works', () => {
+      expect(SecretUtils.encodeValue('say "hi"')).toBe('\'say "hi"\'');
+    });
+
+    it('returns null when no encoding is safe alongside neighboring lines', () => {
+      expect(SecretUtils.encodeValue('foo # bar\\')).toBeNull();
     });
 
     it('round-trips through FileUtils.parseEnvContent like envx run', () => {
@@ -94,6 +115,33 @@ describe('SecretUtils', () => {
     it('reports zero when the key is absent', () => {
       expect(SecretUtils.removeEntry('A=1\n', 'B').removed).toBe(0);
     });
+
+    it('does not swallow following entries when a quoted value ends with a backslash', () => {
+      const content = 'K="trailing\\"\nOTHER=1\nQUOTED="abc"\n';
+      expect(SecretUtils.findEntries(content).map(e => e.key)).toEqual([
+        'K',
+        'OTHER',
+        'QUOTED',
+      ]);
+      expect(SecretUtils.removeEntry(content, 'K')).toEqual({
+        content: 'OTHER=1\nQUOTED="abc"\n',
+        removed: 1,
+      });
+      expect(SecretUtils.upsertEntry(content, 'K', '"fixed"')).toBe(
+        'K="fixed"\nOTHER=1\nQUOTED="abc"\n'
+      );
+    });
+
+    it('handles CRLF line endings without corrupting neighbors', () => {
+      const content = 'A=1\r\nB=2\r\n';
+      expect(SecretUtils.upsertEntry(content, 'A', '"9"')).toBe(
+        'A="9"\r\nB=2\r\n'
+      );
+      expect(SecretUtils.removeEntry(content, 'A')).toEqual({
+        content: 'B=2\r\n',
+        removed: 1,
+      });
+    });
   });
 
   describe('listKeys', () => {
@@ -121,6 +169,15 @@ describe('SecretUtils', () => {
       expect(SecretUtils.diffEnv('# c\nA=1\n', 'A=1\n').formattingOnly).toBe(
         true
       );
+    });
+
+    it('handles keys matching Object.prototype names', () => {
+      expect(SecretUtils.diffEnv('constructor=1\n', 'A=2\n')).toEqual({
+        onlyInPlain: ['constructor'],
+        onlyInEncrypted: ['A'],
+        changed: [],
+        formattingOnly: false,
+      });
     });
   });
 });
