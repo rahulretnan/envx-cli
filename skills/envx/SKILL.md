@@ -5,8 +5,9 @@ description: >-
   .env.<stage> files, .env.<stage>.gpg encrypted files, an .envrc passphrase
   file, an .envxrc JSON config, or registered secret files (certs, keystores,
   service-account JSON). Covers encrypting/decrypting env files, running
-  commands with injected secrets, managing secret files, and safety rules
-  for handling plaintext secrets.
+  commands with injected secrets, adding or changing individual variables
+  safely, managing secret files, and safety rules for handling plaintext
+  secrets.
 ---
 
 # envx — encrypted environment and secret files
@@ -64,19 +65,8 @@ envx run -e staging --env DEBUG=true -- npm test
 Prefer `envx run` over decrypting to disk when a process just needs the
 variables.
 
-**Add, change, or remove a single variable without a plaintext file:**
-
-```bash
-envx secret list                       # variable names per stage (never values)
-envx secret set API_KEY -e production  # user types the value (masked prompt)
-envx secret remove API_KEY -e production
-```
-
-`secret set` prompts the user for the value. Never put a secret value on
-the command line; only use `--stdin` with a value the user supplied. If
-envx reports that `.env.<stage>` and `.env.<stage>.gpg` have diverged, show
-the user the diff and ask which side wins before running
-`envx secret sync -e <stage> --from plain|encrypted`.
+**Add, change, or remove one variable:** use `envx secret` (see the next
+section). Do not create or edit a plaintext `.env.<stage>` to do it.
 
 **Manage arbitrary secret files (service-account JSON, certs, keystores):**
 
@@ -93,10 +83,94 @@ envx files decrypt
 envx create -e staging     # then edit it, then: envx encrypt -e staging
 ```
 
+## Adding and changing variables (agents)
+
+`envx secret` edits `.env.<stage>.gpg` in memory: no plaintext file, value
+never in argv. But anything you, the agent, see or type is stored in the
+conversation transcript. A secret is only safe if it never passes through
+you. Your shell is non-interactive, so envx will never prompt you; every
+command that needs input fails with exit code 2 and names the flag to use.
+
+Always pass `-e <stage>`. Check what exists first:
+
+```bash
+envx secret list                 # names × stages, never values
+envx secret list -e production   # one stage
+```
+
+Pick the path by where the value comes from:
+
+1. **Real credentials from a third party or the user** (API keys, DB
+   passwords, OAuth secrets, tokens). Do NOT ask the user to paste them into
+   chat. Give the user the exact command to run in their own terminal, where
+   the prompt masks the value:
+
+   ```bash
+   envx secret set STRIPE_SECRET_KEY -e production
+   ```
+
+   Then confirm it landed with `envx secret list -e production`.
+
+2. **Values the app can generate** (session secrets, JWT signing keys,
+   internal tokens). Generate inside the pipe so the value never reaches
+   your output:
+
+   ```bash
+   openssl rand -hex 32 | envx secret set SESSION_SECRET -e production --stdin
+   ```
+
+   Never add `tee`, `echo`, or anything else that prints the value.
+
+3. **Non-secret configuration** (ports, log levels, feature flags, public
+   URLs). You may set these directly:
+
+   ```bash
+   printf '%s' 'info' | envx secret set LOG_LEVEL -e staging --stdin
+   ```
+
+**If the user pastes a real secret into chat anyway:** tell them it is now
+in the conversation history and should be rotated. Recommend they set the
+new value themselves with path 1. Only store the pasted value with
+`--stdin` if they explicitly ask you to after that warning.
+
+**Changing an existing variable** fails with exit 2 unless you pass
+`--force`. Only use `--force` when the user asked to replace that variable.
+
+**Removing:** `envx secret remove <NAME> -e <stage> --yes`. Only pass
+`--yes` when the user explicitly asked to remove that variable from that
+stage. Confirm both the name and the stage first.
+
+**Diverged copies:** if envx says `.env.<stage>` and `.env.<stage>.gpg` have
+diverged, it prints which names differ (`+` only in plaintext, `-` only in
+encrypted, `~` value differs). Show the user that list and ask which side
+should win. Never choose yourself. Then run
+`envx secret sync -e <stage> --from plain` or `--from encrypted`, and retry.
+
+**No passphrase for a new stage** (`No passphrase for '<stage>'`): do not
+generate one or write `.envrc` yourself. Ask the user to run
+`envx secret set <NAME> -e <stage>` in their terminal, which offers to
+generate one and save it, or to run `envx interactive`.
+
+**Checking your work without seeing values:**
+
+```bash
+envx secret list -e production                  # names only
+envx run -e production --dry-run -- npm start   # names that would be injected
+```
+
+Never run `envx run -- env`, `printenv`, `echo $VAR`, or any command that
+prints a variable. Never `cat` or `envx decrypt` a stage just to inspect it.
+
+**Exit codes:** `2` needs a flag or the user (read the message), `3` no
+env file for that stage, `4` gpg or passphrase problem (ask the user, do
+not guess), `5` cancelled.
+
 ## Safety rules
 
 - NEVER commit or print plaintext secrets (`.env.<stage>`, registered
   files, `.envrc`). When asked about config, show variable NAMES only.
+- NEVER ask the user to paste a real secret into chat, and never put a
+  secret value in a command you write. Hand them the command instead.
 - NEVER edit `.gpg` files directly — use `envx secret set/remove`, or edit
   the plaintext and re-encrypt.
 - NEVER delete or rewrite `.envrc`; it may hold the only copy of the

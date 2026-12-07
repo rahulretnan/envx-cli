@@ -165,6 +165,15 @@ gpgDescribe('envx secret (integration)', () => {
     expect(list.output).toMatch(/^\s+B$/m);
   });
 
+  it('without --stdin in a non-interactive shell, hands the command back to the user', () => {
+    const result = cli(['secret', 'set', 'API_KEY', '-e', 'production'], root);
+    expect(result.code).toBe(2);
+    expect(result.output).toContain(
+      'Run "envx secret set API_KEY -e production" in your own terminal'
+    );
+    expect(result.output).toMatch(/Never paste a real secret/);
+  });
+
   it('rejects invalid names and a missing stage with exit code 2', () => {
     expect(set('1BAD', 'v', ['-e', 'production']).code).toBe(2);
     expect(set('GOOD', 'v').code).toBe(2);

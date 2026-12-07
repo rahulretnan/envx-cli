@@ -584,6 +584,20 @@ envx secret sync -e production --from encrypted # .gpg wins, plaintext is overwr
 - **Plaintext copy present**: if `.env.<stage>` sits next to the `.gpg` and is identical, both are updated together. If they differ, envx refuses to edit, prints which variables differ (`+` only in plaintext, `-` only in encrypted, `~` value differs), and offers to sync in either direction. In non-interactive shells pass `--sync-from plain|encrypted` or run `envx secret sync`. `secret list` flags a diverged copy without changing anything.
 - **Plaintext only**: if only `.env.<stage>` exists, `set`/`remove` offer to encrypt it first.
 
+#### Using `envx secret` with AI coding agents
+
+`envx secret` keeps values off disk and out of shell history, but anything an AI agent sees or types ends up in the conversation transcript, which is stored and sent to the model provider. A secret is only safe if it never passes through the agent.
+
+| Situation                                                                                                         | Safe? | Why                                                                           |
+| ----------------------------------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------- |
+| You run `envx secret set API_KEY -e production` in your own terminal                                              | Yes   | The value goes from your keyboard to gpg; the agent never sees it.            |
+| The agent pipes a generated value: `openssl rand -hex 32 \| envx secret set SESSION_SECRET -e production --stdin` | Yes   | The value is created inside the pipe and never printed.                       |
+| The agent lists names, removes variables, or runs `envx run -e production -- npm start`                           | Yes   | No values are shown.                                                          |
+| You paste a real API key into chat and the agent stores it with `--stdin`                                         | No    | The file is encrypted, but the key is already in the chat history. Rotate it. |
+| The agent runs `envx run -e production -- printenv`                                                               | No    | It prints every secret.                                                       |
+
+An agent's shell is not interactive, so `envx secret set` without `--stdin` exits with code 2 and tells the agent to hand the command to you. The agent can't type a value at the prompt itself. The bundled agent skill (`envx skill add`) teaches agents these rules: hand real credentials to the user, generate values inside the pipe, set only non-secret config directly, and check results with `envx secret list` or `envx run --dry-run`.
+
 ### `envx files`
 
 Register arbitrary secret files — service account JSON, certificates, keystores, anything that isn't a `.env.<stage>` file — and encrypt/decrypt them the same way as environment files. Registrations live in `.envxrc`'s `files` array, so the registry is committable project config, not a secret store itself.
@@ -1049,6 +1063,7 @@ No files are created, modified, or deleted during a dry run.
 - Don't use weak or predictable passphrases
 - Don't share secrets through insecure channels
 - Don't leave decrypted files in production environments
+- Don't paste real secrets into AI chats; run `envx secret set` in your own terminal instead (see [Using `envx secret` with AI coding agents](#using-envx-secret-with-ai-coding-agents))
 
 ### Recommended `.gitignore`
 

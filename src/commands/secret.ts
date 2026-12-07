@@ -566,7 +566,8 @@ export async function executeSecretSet(
     value = await InteractiveUtils.promptSecretValue(name);
   } else {
     throw new SecretError(
-      'No value given. Pipe it in with --stdin in non-interactive shells.',
+      `No value given and this shell is not interactive. Run "envx secret set ${name} -e ${ctx.stage}" in your own terminal to type the value, ` +
+        'or pipe in a generated value with --stdin. Never paste a real secret into a command line or an AI chat.',
       ExitCode.INVALID_ARGS
     );
   }

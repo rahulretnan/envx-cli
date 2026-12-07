@@ -26,6 +26,27 @@ files. The files themselves carry their own local changelog tables.
 
 ---
 
+## 2026-12-07 — `envx secret`: agent-safe guidance
+
+**Change type**: copy
+**Triggered by**: user request — make AI agents add variables without seeing secrets
+
+**Code changes documented**: `secret set` prompts once; its non-interactive
+error now tells the caller to run the command in their own terminal or pipe a
+generated value. Agent skill gained an "Adding and changing variables (agents)"
+section; README gained "Using `envx secret` with AI coding agents".
+
+**Files rewritten** (1):
+
+- `commands/features/feature-secret.md` v1.0 → v1.1
+
+**ADR triggered**: none
+**Downstream actions required**:
+
+- [ ] Projects with an installed skill copy: run `envx skill add --force` after upgrading.
+
+---
+
 ## 2026-12-07 — `envx secret` set/remove/list/sync; `run -e` resolves upward
 
 **Change type**: additive

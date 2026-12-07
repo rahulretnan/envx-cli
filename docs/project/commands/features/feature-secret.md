@@ -1,6 +1,6 @@
 ---
 Status: Implemented
-Version: 1.0
+Version: 1.1
 Owner: Rahul Retnan
 Last Updated: 2026-12-07
 Module: Commands
@@ -61,6 +61,16 @@ envx secret sync -e production [--from plain|encrypted]
    encrypt it first. `list` only flags divergence.
 6. **Non-interactive safety** — anything that would prompt (stage, value, overwrite,
    removal, sync direction, passphrase) fails with exit code 2 and the flag to use.
+
+## AI agents
+
+Anything an agent sees is stored in its transcript, so the bundled skill
+(`skills/envx/SKILL.md`) tells agents to: hand real credentials to the user as a
+command to run in their own terminal; generate values inside the pipe
+(`openssl rand -hex 32 | envx secret set NAME -e <stage> --stdin`); set only
+non-secret config directly; verify with `secret list` / `run --dry-run`; and never
+print values. In a non-interactive shell `set` without `--stdin` exits 2 with a
+message that says the same thing.
 
 ## Exit codes
 
