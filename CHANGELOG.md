@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+# [1.8.0](https://github.com/rahulretnan/envx-cli/compare/v1.7.0...v1.8.0) (2026-12-14)
+
+
+### Features
+
+* **key:** add key init/rotate/recover and FILES_SECRET generation ([18ee04d](https://github.com/rahulretnan/envx-cli/commit/18ee04dc8e1b02b43156d45f525751bba2a21d43))
+
 # [1.7.0](https://github.com/rahulretnan/envx-cli/compare/v1.6.0...v1.7.0) (2026-12-07)
 
 
