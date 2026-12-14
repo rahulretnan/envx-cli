@@ -26,6 +26,30 @@ files. The files themselves carry their own local changelog tables.
 
 ---
 
+## 2026-12-10 — `envx key` init/rotate/recover and `FILES_SECRET` generation
+
+**Change type**: additive
+**Triggered by**: user request — generate `FILES_SECRET` like stage passphrases and rotate `.envrc` keys with automatic re-encryption
+
+**Code changes documented**: new `src/commands/key.ts`,
+`src/utils/key-transaction.ts` (`KeyTransaction`), and `src/utils/rotate-gpg.ts`
+(`reencrypt`); `FileUtils.quoteEnvrcValue` and `0o600` mode in `writeEnvrc`;
+`envx interactive` offers generate-or-custom for `FILES_SECRET` and skips empty
+stage summary for files-only projects; updated `README.md`, `CLAUDE.md`, and
+`skills/envx/SKILL.md`.
+
+**Files rewritten** (2):
+
+- `commands/commands.md` v1.3 → v1.4
+- `commands/features/feature-key.md` v1.0 (new)
+
+**ADR triggered**: none
+**Downstream actions required**:
+
+- [ ] Projects with an installed skill copy: run `envx skill add --force` after upgrading.
+
+---
+
 ## 2026-12-07 — `envx secret`: agent-safe guidance
 
 **Change type**: copy

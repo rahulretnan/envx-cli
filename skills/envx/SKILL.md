@@ -77,6 +77,14 @@ envx files encrypt
 envx files decrypt
 ```
 
+For a new file group, `envx key init --files` generates a missing
+`FILES_SECRET` without replacing an existing one. For rotation, use
+`envx key rotate --all --dry-run` or preview a narrower scope with
+`-e <stage>` or `--files`. Run the rotation only for the scope the user
+authorized. The command generates passphrases locally and shows only names and
+paths. After an interruption, run `envx key recover` before using the affected
+files. Share passphrases through the user's existing secret-management process.
+
 **New environment:**
 
 ```bash
@@ -191,6 +199,7 @@ not guess), `5` cancelled.
 | `envx copy -e <stage>`                       | Copy a stage file to plain `.env`                                     |
 | `envx files add/remove/list/encrypt/decrypt` | Manage registered secret files                                        |
 | `envx secret set/remove/list/sync`           | Edit variables inside `.env.<stage>.gpg` with no plaintext on disk    |
+| `envx key init/rotate/recover`               | Initialize, rotate, or recover local GPG passphrases                  |
 | `envx config show/ignore/exclude/reset`      | Manage `.envxrc`                                                      |
 | `envx list` / `envx status`                  | Inspect project state                                                 |
 | `envx interactive`                           | Guided secret setup for `.envrc`                                      |

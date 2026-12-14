@@ -17,7 +17,7 @@ export const createInteractiveCommand = (): Command => {
       '--overwrite',
       'Overwrite existing .envrc file without confirmation'
     )
-    .option('--generate', 'Generate random secrets for all environments')
+    .option('--generate', 'Generate random passphrases for selected groups')
     .action(async options => {
       try {
         await executeInteractive(options);
@@ -114,16 +114,19 @@ export async function executeInteractive(rawOptions: any): Promise<void> {
   }
 
   try {
-    // Run interactive setup
-    const envrcConfig = await InteractiveUtils.setupEnvrc(
-      cwd,
-      existingEnvironments
-    );
-
-    // Offer FILES_SECRET when global registered files exist (spec §3)
     const { entries: registeredFiles } =
       await FileUtils.getRegisteredFiles(cwd);
     const hasGlobalFiles = registeredFiles.some(entry => !entry.stage);
+    const envrcConfig = await InteractiveUtils.setupEnvrc(
+      cwd,
+      existingEnvironments,
+      {
+        generate: rawOptions.generate,
+        allowEmpty: hasGlobalFiles,
+        overwrite: true,
+      }
+    );
+
     if (hasGlobalFiles && !envrcConfig[FileUtils.FILES_SECRET_NAME]) {
       const setFilesSecret = await InteractiveUtils.confirmOperation(
         `Registered global files found. Set ${FileUtils.FILES_SECRET_NAME} for them?`,
@@ -132,10 +135,13 @@ export async function executeInteractive(rawOptions: any): Promise<void> {
       if (setFilesSecret) {
         envrcConfig[FileUtils.FILES_SECRET_NAME] = rawOptions.generate
           ? FileUtils.generateRandomSecret()
-          : await InteractiveUtils.promptPassphrase(
-              `Enter passphrase for ${FileUtils.FILES_SECRET_NAME}:`
-            );
+          : await InteractiveUtils.promptSecret('global files (FILES_SECRET)');
       }
+    }
+
+    if (Object.keys(envrcConfig).length === 0) {
+      CliUtils.info('No passphrases selected.');
+      return;
     }
 
     // Write the .envrc file
@@ -182,6 +188,11 @@ async function showEnvrcUsageHelp(cwd: string): Promise<void> {
   console.log();
 
   secrets.forEach(secret => {
+    if (secret === FileUtils.FILES_SECRET_NAME) {
+      console.log(chalk.cyan('  envx files encrypt'));
+      console.log(chalk.cyan('  envx files decrypt'));
+      return;
+    }
     const stage = secret.replace('_SECRET', '').toLowerCase();
     console.log(chalk.cyan(`  envx encrypt -e ${stage}`));
     console.log(chalk.cyan(`  envx decrypt -e ${stage}`));

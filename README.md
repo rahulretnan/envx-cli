@@ -24,6 +24,7 @@ Environment file encryption and management tool for secure development workflows
   - [envx config](#envx-config)
   - [envx run](#envx-run)
   - [envx secret](#envx-secret)
+  - [envx key](#envx-key)
   - [envx files](#envx-files)
   - [envx skill](#envx-skill)
   - [Update notice & tips](#update-notice--tips)
@@ -532,6 +533,48 @@ envx run -e production --dry-run -- npm start
 - The `--dry-run` output contains key names only — never values. It's safe to paste into issues or logs.
 - On decryption failure (wrong passphrase, corrupt file), `envx run` exits with a non-zero code and **does not** fall back to a plain `.env.<stage>` file if one exists. Encrypted-wins means encrypted is the source of truth; silent fallback would hide bugs.
 - The sub-process's exit code propagates back. If `npm test` exits 1, `envx run -e test -- npm test` also exits 1.
+
+### `envx key`
+
+Initialize or rotate the GPG passphrases stored in the project's `.envrc`.
+
+```bash
+envx key init --files                   # Add a missing FILES_SECRET
+envx key rotate --all --dry-run         # Preview passphrase names and file paths
+envx key rotate -e production           # Rotate the stage and its registered files
+envx key rotate --files                 # Rotate the global registered files
+envx key rotate --all                   # Rotate this project's managed groups
+envx key recover                        # Recover an interrupted operation
+```
+
+`key init --files` preserves existing `.envrc` exports and refuses to replace
+`FILES_SECRET` or initialize over existing global ciphertext. In a Git checkout
+it makes sure `.envrc` is ignored before completing. Interactive setup also
+offers generated or custom passphrases for global files.
+
+`key rotate` requires an explicit scope. Use `--yes` to confirm in a
+non-interactive shell. The command resolves the current project from the root
+or a subdirectory and accepts `--cwd`. Stage-bound files follow their stage's
+passphrase. Global files use `FILES_SECRET`. Child projects with their own envx
+configuration or Git root can be rotated from those projects. Registered file
+paths belong to the project that owns their registry.
+
+Rotation reads the existing ciphertext, streams it through GPG, and verifies
+the new ciphertext before replacing it. Plaintext copies are left alone. The
+old passphrase must be available as a simple literal export in `.envrc` and
+must open each selected file. The dry run inspects scope and configuration
+without testing whether the current passphrase opens the ciphertext.
+
+If the process stops during replacement, run `envx key recover` before using
+the affected files. Recovery restores the original versions for an interrupted
+replacement or finishes cleaning up a completed rotation (pass `--force` if a
+stale PID was reused after a crash or reboot). Recovery data is private and goes
+in Git metadata when available. Close other envx writers before rotating.
+Rotation requires POSIX GPG pipes (macOS, Linux, or WSL).
+
+Share the new passphrases with teammates and update CI through your usual
+secret manager. Older Git revisions can still be opened with the old
+passphrase. Rotate the underlying credentials if an old passphrase was exposed.
 
 ### `envx secret`
 

@@ -15,6 +15,7 @@ import {
 } from './commands/interactive';
 import { createRunCommand } from './commands/run';
 import { createSecretCommand } from './commands/secret';
+import { createKeyCommand } from './commands/key';
 import { createSkillCommand, executeSkillAdd } from './commands/skill';
 import { ExitCode } from './types';
 import { CliUtils, ExecUtils } from './utils/exec';
@@ -60,6 +61,7 @@ async function createProgram(): Promise<Command> {
   program.addCommand(createConfigCommand());
   program.addCommand(createRunCommand());
   program.addCommand(createSecretCommand());
+  program.addCommand(createKeyCommand());
   program.addCommand(createFilesCommand());
   program.addCommand(createSkillCommand());
 

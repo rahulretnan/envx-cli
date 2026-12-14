@@ -212,7 +212,12 @@ export class InteractiveUtils {
    */
   static async setupEnvrc(
     cwd: string,
-    existingEnvironments: string[] = []
+    existingEnvironments: string[] = [],
+    options: {
+      generate?: boolean;
+      allowEmpty?: boolean;
+      overwrite?: boolean;
+    } = {}
   ): Promise<EnvrcConfig> {
     CliUtils.header('Interactive .envrc Setup');
 
@@ -225,7 +230,7 @@ export class InteractiveUtils {
     const envrcPath = path.join(cwd, '.envrc');
     const envrcExists = await FileUtils.fileExists(envrcPath);
 
-    if (envrcExists) {
+    if (envrcExists && !options.overwrite) {
       CliUtils.warning('.envrc file already exists');
 
       const { overwrite } = await inquirer.prompt([
@@ -275,7 +280,7 @@ export class InteractiveUtils {
         type: 'confirm',
         name: 'addMore',
         message: 'Do you want to add secrets for additional environments?',
-        default: environments.length === 0,
+        default: environments.length === 0 && !options.allowEmpty,
       },
     ]);
 
@@ -309,6 +314,9 @@ export class InteractiveUtils {
     }
 
     if (environments.length === 0) {
+      if (options.allowEmpty) {
+        return {};
+      }
       throw new Error('No environments selected for .envrc setup');
     }
 
@@ -322,7 +330,9 @@ export class InteractiveUtils {
       console.log();
       CliUtils.info(`Setting up secret for ${chalk.magenta(env)}`);
 
-      const secret = await this.promptSecret(env);
+      const secret = options.generate
+        ? FileUtils.generateRandomSecret()
+        : await this.promptSecret(env);
       const variableName = FileUtils.generateSecretVariableName(env);
 
       config[variableName] = secret;

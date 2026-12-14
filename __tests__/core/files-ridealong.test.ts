@@ -1,9 +1,11 @@
 import fs from 'fs-extra';
+import inquirer from 'inquirer';
 import os from 'os';
 import path from 'path';
 import { executeEncrypt } from '../../src/commands/encrypt';
 import { executeDecrypt } from '../../src/commands/decrypt';
 import { ExecUtils } from '../../src/utils/exec';
+import { FileUtils } from '../../src/utils/file';
 import { InteractiveUtils } from '../../src/utils/interactive';
 
 describe('registered-files ride-along', () => {
@@ -120,7 +122,7 @@ describe('interactive FILES_SECRET step', () => {
     jest.spyOn(InteractiveUtils, 'setupEnvrc').mockResolvedValue({});
     jest.spyOn(InteractiveUtils, 'confirmOperation').mockResolvedValue(true);
     jest
-      .spyOn(InteractiveUtils, 'promptPassphrase')
+      .spyOn(InteractiveUtils, 'promptSecret')
       .mockResolvedValue('files-pass');
   });
 
@@ -145,6 +147,9 @@ describe('interactive FILES_SECRET step', () => {
   });
 
   it('does not offer FILES_SECRET without global files', async () => {
+    jest
+      .mocked(InteractiveUtils.setupEnvrc)
+      .mockResolvedValue({ PRODUCTION_SECRET: 'stage-pass' });
     await fs.writeFile(
       path.join(tmpDir, '.envxrc'),
       JSON.stringify({ files: [{ path: 'gs.json', stage: 'production' }] })
@@ -157,5 +162,40 @@ describe('interactive FILES_SECRET step', () => {
 
     const envrc = await fs.readFile(path.join(tmpDir, '.envrc'), 'utf-8');
     expect(envrc).not.toContain('FILES_SECRET');
+  });
+
+  it('generates FILES_SECRET with --generate without prompting for a value', async () => {
+    await fs.writeJson(path.join(tmpDir, '.envxrc'), {
+      files: [{ path: 'cert.p12' }],
+    });
+    const { executeInteractive } = await import(
+      '../../src/commands/interactive'
+    );
+    await executeInteractive({ cwd: tmpDir, generate: true });
+
+    expect(InteractiveUtils.promptSecret).not.toHaveBeenCalled();
+    expect(InteractiveUtils.setupEnvrc).toHaveBeenCalledWith(tmpDir, [], {
+      generate: true,
+      allowEmpty: true,
+      overwrite: true,
+    });
+    expect((await FileUtils.readEnvrc(tmpDir)).FILES_SECRET).toMatch(
+      /^[a-f0-9]{64}$/
+    );
+  });
+
+  it('setupEnvrc returns {} without empty summary confirmation when allowEmpty is true and no stages are chosen', async () => {
+    jest.mocked(InteractiveUtils.setupEnvrc).mockRestore();
+    const promptSpy = jest
+      .spyOn(inquirer, 'prompt')
+      .mockResolvedValueOnce({ addMore: false } as never);
+
+    const result = await InteractiveUtils.setupEnvrc(tmpDir, [], {
+      allowEmpty: true,
+      overwrite: true,
+    });
+
+    expect(result).toEqual({});
+    expect(promptSpy).toHaveBeenCalledTimes(1);
   });
 });

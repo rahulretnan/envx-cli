@@ -2,8 +2,8 @@
 Module: Commands
 Owners: Rahul Retnan
 Status: Implemented
-Version: 1.2
-Last Updated: 2026-07-13
+Version: 1.4
+Last Updated: 2026-12-10
 ---
 
 # Module: Commands
@@ -30,6 +30,7 @@ in `src/index.ts`) and exports `createXxxCommand()` + `executeXxx()`.
 | `config`                              | `commands/config.ts`      | Manage `.envxrc` (show / ignore / exclude / reset)         | [feature-config](./features/feature-config.md)                     |
 | `files`                               | `commands/files.ts`       | Register + GPG-encrypt/decrypt arbitrary secret files      | [feature-files](./features/feature-files.md)                       |
 | `secret`                              | `commands/secret.ts`      | Set/remove/list vars inside `.env.<stage>.gpg` in memory   | [feature-secret](./features/feature-secret.md)                     |
+| `key`                                 | `commands/key.ts`         | Initialize, rotate, and recover `.envrc` GPG passphrases   | [feature-key](./features/feature-key.md)                           |
 | `skill`                               | `commands/skill.ts`       | Install/remove the bundled AI-agent `SKILL.md`             | — (see [`envx skill`](#envx-skill) below)                          |
 | `init` `list`/`ls` `status` `version` | `index.ts` (inline)       | First-run setup, listing, status, version info             | [feature-project-commands](./features/feature-project-commands.md) |
 
@@ -141,3 +142,4 @@ See [test-plan.md](../test-plan.md).
 | 1.1     | 2026-07-12 | Add `files` command row + `--all` ride-along note for `envx files` |
 | 1.2     | 2026-07-13 | Add `skill` command row + `envx skill` section                     |
 | 1.3     | 2026-12-07 | Add `secret` command row; note upward stage resolution for `run`   |
+| 1.4     | 2026-12-10 | Add `key` command row for passphrase init, rotation, and recovery  |
